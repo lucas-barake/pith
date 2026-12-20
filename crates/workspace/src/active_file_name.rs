@@ -1,8 +1,9 @@
 use gpui::{
-    App, Context, Empty, EventEmitter, IntoElement, ParentElement, Render, SharedString, Window,
+    App, Context, Empty, EventEmitter, FontWeight, IntoElement, ParentElement, Render,
+    SharedString, Window,
 };
 use settings::Settings;
-use ui::{Button, Tooltip, prelude::*};
+use ui::{Tooltip, prelude::*};
 use util::paths::PathStyle;
 
 use crate::{
@@ -38,12 +39,33 @@ impl Render for ActiveFileName {
             .clone()
             .unwrap_or_else(|| project_path.clone());
 
-        div()
+        let (directory, file_name) =
+            match project_path.rsplit_once(PathStyle::local().primary_separator()) {
+                Some((directory, file_name)) => (
+                    Some(format!(
+                        "{directory}{}",
+                        PathStyle::local().primary_separator()
+                    )),
+                    file_name.to_string(),
+                ),
+                None => (None, project_path.to_string()),
+            };
+
+        h_flex()
+            .id("active-file-name")
+            .min_w_0()
+            .children(directory.map(|directory| {
+                Label::new(directory)
+                    .size(LabelSize::Small)
+                    .color(Color::Muted)
+                    .truncate()
+            }))
             .child(
-                Button::new("active-file-name-button", project_path)
-                    .label_size(LabelSize::Small)
-                    .tooltip(Tooltip::text(tooltip_text)),
+                Label::new(file_name)
+                    .size(LabelSize::Small)
+                    .weight(FontWeight::MEDIUM),
             )
+            .tooltip(Tooltip::text(tooltip_text))
             .into_any_element()
     }
 }

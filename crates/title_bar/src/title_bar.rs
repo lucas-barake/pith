@@ -1,4 +1,5 @@
 mod application_menu;
+mod branch_status;
 mod onboarding_banner;
 mod update_version;
 
@@ -45,11 +46,10 @@ use workspace::{AccessibleMode, MultiWorkspace, ToggleWorktreeSecurity, Workspac
 
 use zed_actions::OpenRemote;
 
+pub use branch_status::BranchStatus;
 pub use onboarding_banner::restore_banner;
 
 const MAX_PROJECT_NAME_LENGTH: usize = 40;
-const MAX_BRANCH_NAME_LENGTH: usize = 40;
-const MAX_SHORT_SHA_LENGTH: usize = 8;
 
 actions!(
     collab,
@@ -261,7 +261,7 @@ impl Render for TitleBar {
         }
 
         let mut render_project_items =
-            title_bar_settings.show_branch_name || title_bar_settings.show_project_items;
+            title_bar_settings.show_worktree_name || title_bar_settings.show_project_items;
         let left_items = h_flex()
             .h_full()
             .gap_0p5()
@@ -298,17 +298,14 @@ impl Render for TitleBar {
                 self.render_project_name(project_name, window, cx)
                     .into_any_element()
             });
-            let worktree_and_branch =
-                repository
-                    .filter(|_| is_git_enabled)
-                    .and_then(|repository| {
-                        self.render_worktree_and_branch(repository, linked_worktree_name, cx)
-                    });
-            let show_divider = project_name.is_some() && worktree_and_branch.is_some();
+            let worktree = repository
+                .filter(|_| is_git_enabled)
+                .and_then(|_| self.render_worktree(linked_worktree_name, cx));
+            let show_divider = project_name.is_some() && worktree.is_some();
             self.render_project_capsule(
                 project_name,
                 show_divider,
-                worktree_and_branch,
+                worktree,
                 capsule_centered,
                 window,
                 cx,
@@ -643,7 +640,7 @@ impl TitleBar {
         &self,
         project_name: Option<AnyElement>,
         show_divider: bool,
-        worktree_and_branch: Option<AnyElement>,
+        worktree: Option<AnyElement>,
         centered: bool,
         window: &Window,
         cx: &App,
@@ -675,7 +672,7 @@ impl TitleBar {
             .when(show_divider, |this| {
                 this.child(div().w_px().h_3().bg(colors.border_variant))
             })
-            .children(worktree_and_branch);
+            .children(worktree);
 
         if !centered {
             return capsule.into_any_element();
@@ -802,53 +799,14 @@ impl TitleBar {
             .into_any_element()
     }
 
-    fn render_worktree_and_branch(
+    fn render_worktree(
         &self,
-        repository: Entity<project::git_store::Repository>,
         linked_worktree_name: Option<SharedString>,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let workspace = self.workspace.upgrade()?;
 
-        let (branch_name, icon_info, is_detached_head) = {
-            let repo = repository.read(cx);
-
-            let is_detached_head = repo.branch.is_none();
-
-            let branch_name = repo
-                .branch
-                .as_ref()
-                .map(|branch| branch.name())
-                .map(|name| util::truncate_and_trailoff(name, MAX_BRANCH_NAME_LENGTH))
-                .or_else(|| {
-                    repo.head_commit.as_ref().map(|commit| {
-                        commit
-                            .sha
-                            .chars()
-                            .take(MAX_SHORT_SHA_LENGTH)
-                            .collect::<String>()
-                    })
-                });
-
-            let status = repo.status_summary();
-            let tracked = status.index + status.worktree;
-            let icon_info = if status.conflict > 0 {
-                (IconName::Warning, Color::VersionControlConflict)
-            } else if tracked.modified > 0 {
-                (IconName::SquareDot, Color::VersionControlModified)
-            } else if tracked.added > 0 || status.untracked > 0 {
-                (IconName::SquarePlus, Color::VersionControlAdded)
-            } else if tracked.deleted > 0 {
-                (IconName::SquareMinus, Color::VersionControlDeleted)
-            } else {
-                (IconName::GitBranch, Color::Muted)
-            };
-
-            (branch_name, icon_info, is_detached_head)
-        };
-
         let settings = TitleBarSettings::get_global(cx);
-        let effective_repository = Some(repository);
 
         let worktree_label: SharedString = linked_worktree_name.unwrap_or_else(|| "main".into());
 
@@ -908,86 +866,7 @@ impl TitleBar {
                 .anchor(gpui::Anchor::TopLeft)
         });
 
-        let branch_picker = branch_name.and_then(|branch_name| {
-            settings.show_branch_name.then(|| {
-                let branch_tooltip_label = branch_name.clone();
-                let (branch_icon, branch_icon_color) = if settings.show_branch_status_icon {
-                    icon_info
-                } else {
-                    (IconName::GitBranch, Color::Muted)
-                };
-
-                let trigger = if is_detached_head {
-                    Button::new("project_branch_trigger", branch_name)
-                        .selected_style(ButtonStyle::Tinted(TintColor::Accent))
-                        .label_size(LabelSize::Small)
-                        .color(Color::Muted)
-                        .tab_index(0isize)
-                        .start_icon(
-                            Icon::new(IconName::GitBranchPlus)
-                                .size(IconSize::XSmall)
-                                .color(Color::Muted),
-                        )
-                } else {
-                    Button::new("project_branch_trigger", branch_name)
-                        .selected_style(ButtonStyle::Tinted(TintColor::Accent))
-                        .label_size(LabelSize::Small)
-                        .color(Color::Muted)
-                        .tab_index(0isize)
-                        .start_icon(
-                            Icon::new(branch_icon)
-                                .size(IconSize::XSmall)
-                                .color(branch_icon_color),
-                        )
-                };
-
-                PopoverMenu::new("branch-menu")
-                    .menu(move |window, cx| {
-                        git_ui_core::build_branch_picker(
-                            workspace.downgrade(),
-                            effective_repository.clone(),
-                            window,
-                            cx,
-                        )
-                    })
-                    .trigger_with_tooltip(trigger, move |_window, cx| {
-                        let meta = if is_detached_head {
-                            format!("Detached HEAD: {}", branch_tooltip_label)
-                        } else {
-                            format!("Currently Checked Out: {}", branch_tooltip_label)
-                        };
-                        Tooltip::with_meta(
-                            "Branch & Stash",
-                            Some(&zed_actions::git::Branch),
-                            meta,
-                            cx,
-                        )
-                    })
-                    .anchor(gpui::Anchor::TopLeft)
-            })
-        });
-
-        if worktree_button.is_none() && branch_picker.is_none() {
-            return None;
-        }
-
-        let show_separator = worktree_button.is_some() && branch_picker.is_some();
-
-        Some(
-            h_flex()
-                .gap_px()
-                .children(worktree_button)
-                .when(show_separator, |this| {
-                    this.child(
-                        Label::new("/")
-                            .size(LabelSize::Small)
-                            .color(Color::Muted)
-                            .alpha(0.25),
-                    )
-                })
-                .children(branch_picker)
-                .into_any_element(),
-        )
+        worktree_button.map(|button| button.into_any_element())
     }
 
     pub fn render_user_menu_button(&mut self, cx: &mut Context<Self>) -> impl Element {

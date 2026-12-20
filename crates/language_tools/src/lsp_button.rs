@@ -20,9 +20,7 @@ use project::{
     project_settings::ProjectSettings, trusted_worktrees::TrustedWorktrees,
 };
 use settings::{Settings as _, SettingsStore};
-use ui::{
-    ContextMenu, ContextMenuEntry, Indicator, PopoverMenu, PopoverMenuHandle, Tooltip, prelude::*,
-};
+use ui::{ContextMenu, ContextMenuEntry, PopoverMenu, PopoverMenuHandle, Tooltip, prelude::*};
 
 use util::{ResultExt, paths::PathExt, rel_path::RelPath};
 use workspace::{StatusItemView, ToggleWorktreeSecurity, Workspace};
@@ -1412,28 +1410,16 @@ impl Render for LspButton {
             }
         }
 
-        let (indicator, description) = if is_restricted {
-            (
-                Some(Indicator::dot().color(Color::Warning)),
-                "Restricted Mode",
-            )
+        let (color, description) = if is_restricted {
+            (Color::Warning, "Restricted Mode")
         } else if has_errors {
-            (
-                Some(Indicator::dot().color(Color::Error)),
-                "Server with errors",
-            )
+            (Color::Error, "Server with errors")
         } else if has_warnings {
-            (
-                Some(Indicator::dot().color(Color::Warning)),
-                "Server with warnings",
-            )
+            (Color::Warning, "Server with warnings")
         } else if has_other_notifications {
-            (
-                Some(Indicator::dot().color(Color::Modified)),
-                "Server with notifications",
-            )
+            (Color::Modified, "Server with notifications")
         } else {
-            (None, "All Servers Operational")
+            (Color::Muted, "All Servers Operational")
         };
 
         let lsp_button = cx.weak_entity();
@@ -1456,13 +1442,11 @@ impl Render for LspButton {
                 .anchor(Anchor::BottomLeft)
                 .with_handle(self.popover_menu_handle.clone())
                 .trigger_with_tooltip(
-                    IconButton::new("zed-lsp-tool-button", IconName::BoltOutlined)
-                        .when_some(indicator, IconButton::indicator)
-                        .icon_size(IconSize::Small)
+                    Button::new("zed-lsp-tool-button", "lsp")
+                        .label_size(LabelSize::Small)
+                        .color(color)
                         .tab_index(0isize)
-                        .aria_label("Language Servers")
-                        .when(is_restricted, |s| s.icon_color(Color::Warning))
-                        .indicator_border_color(Some(cx.theme().colors().status_bar_background)),
+                        .aria_label("Language Servers"),
                     move |_window, cx| {
                         Tooltip::with_meta("Language Servers", Some(&ToggleMenu), description, cx)
                     },
