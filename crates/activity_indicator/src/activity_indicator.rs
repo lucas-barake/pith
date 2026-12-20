@@ -757,6 +757,7 @@ impl Render for ActivityIndicator {
                             content.message.clone()
                         }
                     })
+                    .size(ButtonSize::Compact)
                     .label_size(LabelSize::Small)
                     .tab_index(0isize)
                     .map(|this| match content.icon {

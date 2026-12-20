@@ -1443,6 +1443,7 @@ impl Render for LspButton {
                 .with_handle(self.popover_menu_handle.clone())
                 .trigger_with_tooltip(
                     Button::new("zed-lsp-tool-button", "lsp")
+                        .size(ButtonSize::Compact)
                         .label_size(LabelSize::Small)
                         .color(color)
                         .tab_index(0isize)

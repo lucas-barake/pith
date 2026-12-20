@@ -54,6 +54,7 @@ impl Render for ActiveBufferLanguage {
 
             el.child(
                 Button::new("change-language", active_language_text.clone())
+                    .size(ui::ButtonSize::Compact)
                     .label_size(LabelSize::Small)
                     .tab_index(0isize)
                     .aria_label(format!("Language: {active_language_text}"))

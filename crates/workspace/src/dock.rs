@@ -1521,6 +1521,7 @@ impl Render for PanelButtons {
                             // Include active state in element ID to invalidate the cached
                             // tooltip when panel state changes (e.g., via keyboard shortcut)
                             let button = IconButton::new((name, is_active_button as u64), icon)
+                                .size(ButtonSize::Compact)
                                 .icon_size(IconSize::Small)
                                 .icon_color(Color::Muted)
                                 .toggle_state(is_active_button)

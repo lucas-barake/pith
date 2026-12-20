@@ -239,6 +239,7 @@ impl Render for ActiveToolchain {
 
         div().child(
             Button::new("change-toolchain", active_toolchain.name.clone())
+                .size(ui::ButtonSize::Compact)
                 .label_size(LabelSize::Small)
                 .tab_index(0isize)
                 .on_click(cx.listener(|this, _, window, cx| {
