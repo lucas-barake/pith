@@ -2430,12 +2430,12 @@ impl FileFinderDelegate {
                 .toggle_state(selected)
                 .start_slot::<AnyElement>(start_slot)
                 .child(
-                    h_flex()
+                    v_flex()
                         .w_full()
                         .min_w_0()
-                        .gap_1p5()
-                        .child(file_name_label.flex_none().truncate_middle())
-                        .child(full_path_label.flex_1().truncate_start()),
+                        .py_0p5()
+                        .child(file_name_label.truncate_middle())
+                        .child(full_path_label.size(LabelSize::XSmall).truncate_start()),
                 )
                 .end_slot::<AnyElement>(end_slot),
         )

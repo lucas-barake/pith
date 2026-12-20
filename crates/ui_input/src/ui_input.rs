@@ -9,7 +9,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use gpui::{FocusHandle, Subscription};
+use gpui::{AbsoluteLength, FocusHandle, Subscription};
 pub use input_field::*;
 use ui::{AnyElement, App, Window};
 
@@ -23,6 +23,7 @@ pub trait ErasedEditor: 'static {
     fn set_masked(&self, masked: bool, window: &mut Window, cx: &mut App);
     fn set_read_only(&self, read_only: bool, cx: &mut App);
     fn set_multiline(&self, max_lines: Option<usize>, window: &mut Window, cx: &mut App);
+    fn set_font_size(&self, font_size: AbsoluteLength, cx: &mut App);
 
     fn focus_handle(&self, cx: &App) -> FocusHandle;
 

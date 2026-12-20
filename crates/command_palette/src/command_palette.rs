@@ -762,7 +762,7 @@ impl PickerDelegate for CommandPaletteDelegate {
         &self,
         ix: usize,
         selected: bool,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Picker<Self>>,
     ) -> Option<Self::ListItem> {
         let matching_command = self.matches.get(ix)?;
@@ -776,7 +776,7 @@ impl PickerDelegate for CommandPaletteDelegate {
                 .child(
                     h_flex()
                         .w_full()
-                        .py_px()
+                        .py_0p5()
                         .justify_between()
                         .gap_2()
                         .child(render_command_name(
@@ -787,11 +787,29 @@ impl PickerDelegate for CommandPaletteDelegate {
                             h_flex()
                                 .flex_shrink_0()
                                 .gap_2()
-                                .child(KeyBinding::for_action_in(
-                                    &*command.action,
-                                    &self.previous_focus_handle,
-                                    cx,
-                                ))
+                                .when_some(
+                                    window.highest_precedence_binding_for_action_in(
+                                        &*command.action,
+                                        &self.previous_focus_handle,
+                                    ),
+                                    |this, binding| {
+                                        this.child(
+                                            div()
+                                                .px_1p5()
+                                                .py_0p5()
+                                                .rounded_md()
+                                                .bg(cx.theme().colors().element_background)
+                                                .border_1()
+                                                .border_color(
+                                                    cx.theme().colors().border_variant.opacity(0.6),
+                                                )
+                                                .child(KeyBinding::from_keystrokes(
+                                                    binding.keystrokes().into(),
+                                                    KeyBinding::is_vim_mode(cx),
+                                                )),
+                                        )
+                                    },
+                                )
                                 .when(command.usage.is_some(), |this| {
                                     this.child(Self::render_history_button(
                                         ix,
@@ -884,14 +902,13 @@ fn render_command_name(name: &str, positions: &[usize]) -> AnyElement {
         .filter(|&position| position < separator)
         .collect();
 
-    h_flex()
+    v_flex()
         .min_w_0()
-        .gap_2()
         .child(HighlightedLabel::new(action, action_positions).truncate())
         .child(
             HighlightedLabel::new(name[..separator].to_string(), namespace_positions)
                 .color(Color::Muted)
-                .size(LabelSize::Small)
+                .size(LabelSize::XSmall)
                 .truncate(),
         )
         .into_any_element()

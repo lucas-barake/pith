@@ -238,9 +238,11 @@ impl Default for SizeBounds {
     fn default() -> Self {
         Self {
             max_width: RelativeWidth::viewport(0.95),
-            // Modals are placed at 5 rems from the top we also do not want them to go
-            // over the lower bar so clear another 5 rems there.
-            max_height: (RelativeHeight::FULL - Rems(10.0)) * 0.95,
+            // Modals open part way down the window; below them, keep 5 rems
+            // clear so they don't cover the status bar.
+            max_height: (RelativeHeight::FULL * (1.0 - workspace::MODAL_TOP_FRACTION)
+                - Rems(5.0))
+                * 0.95,
             min_results: Size {
                 width: rems_from_px(280_f32),
                 height: rems_from_px(320_f32),
