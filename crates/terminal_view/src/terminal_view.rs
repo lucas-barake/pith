@@ -1656,12 +1656,12 @@ impl Item for TerminalView {
         let (icon, icon_color, rerun_button) = match terminal.task() {
             Some(terminal_task) => match &terminal_task.status {
                 TaskStatus::Running => (
-                    IconName::PlayFilled,
+                    Some(IconName::PlayFilled),
                     Color::Disabled,
                     self.rerun_button(terminal_task),
                 ),
                 TaskStatus::Unknown => (
-                    IconName::Warning,
+                    Some(IconName::Warning),
                     Color::Warning,
                     self.rerun_button(terminal_task),
                 ),
@@ -1669,13 +1669,21 @@ impl Item for TerminalView {
                     let rerun_button = self.rerun_button(terminal_task);
 
                     if *success {
-                        (IconName::Check, Color::Success, rerun_button)
+                        (Some(IconName::Check), Color::Success, rerun_button)
                     } else {
-                        (IconName::XCircle, Color::Error, rerun_button)
+                        (Some(IconName::XCircle), Color::Error, rerun_button)
                     }
                 }
             },
-            None => (IconName::Terminal, Color::Muted, None),
+            // A plain shell needs no glyph: the process name says what it is.
+            None => (None, Color::Muted, None),
+        };
+        // Shell titles read "<directory> — <process>"; lead with the process.
+        let (title, directory) = match (terminal.task(), title.split_once(" — ")) {
+            (None, Some((directory, process))) if self.custom_title.is_none() => {
+                (process.to_string(), Some(directory.to_string()))
+            }
+            _ => (title, None),
         };
 
         let self_handle = self.self_handle.clone();
@@ -1690,33 +1698,43 @@ impl Item for TerminalView {
                     .update(cx, |this, cx| this.rename_terminal(action, window, cx))
                     .ok();
             })
-            .child(
-                h_flex()
-                    .group("term-tab-icon")
-                    .child(
-                        div()
-                            .when(rerun_button.is_some(), |this| {
-                                this.hover(|style| style.invisible().w_0())
-                            })
-                            .child(Icon::new(icon).color(icon_color)),
-                    )
-                    .when_some(rerun_button, |this, rerun_button| {
-                        this.child(
+            .when_some(icon, |this, icon| {
+                this.child(
+                    h_flex()
+                        .group("term-tab-icon")
+                        .child(
                             div()
-                                .absolute()
-                                .visible_on_hover("term-tab-icon")
-                                .child(rerun_button),
+                                .when(rerun_button.is_some(), |this| {
+                                    this.hover(|style| style.invisible().w_0())
+                                })
+                                .child(Icon::new(icon).color(icon_color)),
                         )
-                    }),
-            )
+                        .when_some(rerun_button, |this, rerun_button| {
+                            this.child(
+                                div()
+                                    .absolute()
+                                    .visible_on_hover("term-tab-icon")
+                                    .child(rerun_button),
+                            )
+                        }),
+                )
+            })
             .child(
                 div()
                     .relative()
                     .child(
-                        Label::new(title)
-                            .single_line()
-                            .color(params.text_color())
-                            .when(self.is_renaming(), |this| this.alpha(0.)),
+                        h_flex()
+                            .gap_1p5()
+                            .when(self.is_renaming(), |this| this.invisible())
+                            .child(Label::new(title).single_line().color(params.text_color()))
+                            .when_some(directory, |this, directory| {
+                                this.child(
+                                    Label::new(directory)
+                                        .single_line()
+                                        .size(LabelSize::Small)
+                                        .color(Color::Muted),
+                                )
+                            }),
                     )
                     .when_some(self.rename_editor.clone(), |this, editor| {
                         let self_handle = self.self_handle.clone();
