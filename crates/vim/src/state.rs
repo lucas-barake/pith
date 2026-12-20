@@ -1,4 +1,5 @@
 use crate::command::command_interceptor;
+use crate::hop::HopHint;
 use crate::motion::MotionKind;
 use crate::normal::repeat::Replayer;
 use crate::surrounds::SurroundsType;
@@ -169,6 +170,9 @@ pub enum Operator {
         behaviour: HelixJumpBehaviour,
         first_char: Option<char>,
         labels: Vec<HelixJumpLabel>,
+    },
+    Hop {
+        hints: Vec<HopHint>,
     },
 }
 
@@ -966,17 +970,29 @@ impl VimGlobals {
         })
     }
 
+    /// Ends a recording whose last step was a keystroke rather than an action,
+    /// such as a hop label, which would otherwise wait for the next action.
+    pub fn finish_pending_dot_recording(&mut self) {
+        if self.dot_recording && self.stop_recording_after_next_action {
+            self.finish_dot_recording();
+        }
+    }
+
+    fn finish_dot_recording(&mut self) {
+        self.dot_recording = false;
+        self.recorded_actions = std::mem::take(&mut self.recording_actions);
+        self.recorded_count = self.recording_count.take();
+        self.recorded_register_for_dot = self.recording_register_for_dot.take();
+        self.stop_recording_after_next_action = false;
+    }
+
     pub fn observe_action(&mut self, action: Box<dyn Action>) {
         if self.dot_recording {
             self.recording_actions
                 .push(ReplayableAction::Action(action.boxed_clone()));
 
             if self.stop_recording_after_next_action {
-                self.dot_recording = false;
-                self.recorded_actions = std::mem::take(&mut self.recording_actions);
-                self.recorded_count = self.recording_count.take();
-                self.recorded_register_for_dot = self.recording_register_for_dot.take();
-                self.stop_recording_after_next_action = false;
+                self.finish_dot_recording();
             }
         }
         if self.replayer.is_none()
@@ -1000,11 +1016,7 @@ impl VimGlobals {
                 utf16_range_to_replace: range_to_replace.clone(),
             });
             if self.stop_recording_after_next_action {
-                self.dot_recording = false;
-                self.recorded_actions = std::mem::take(&mut self.recording_actions);
-                self.recorded_count = self.recording_count.take();
-                self.recorded_register_for_dot = self.recording_register_for_dot.take();
-                self.stop_recording_after_next_action = false;
+                self.finish_dot_recording();
             }
         }
         if let Some(recording_register) = self.recording_register {
@@ -1115,7 +1127,7 @@ impl Operator {
             Operator::HelixMatch => "helix_m",
             Operator::HelixNext { .. } => "helix_next",
             Operator::HelixPrevious { .. } => "helix_previous",
-            Operator::HelixJump { .. } => "gw",
+            Operator::HelixJump { .. } | Operator::Hop { .. } => "gw",
             Operator::HelixSurroundAdd => "helix_ms",
             Operator::HelixSurroundReplace { .. } => "helix_mr",
             Operator::HelixSurroundDelete => "helix_md",
@@ -1175,7 +1187,8 @@ impl Operator {
                 target: Some(_), ..
             }
             | Operator::DeleteSurrounds
-            | Operator::HelixJump { .. } => true,
+            | Operator::HelixJump { .. }
+            | Operator::Hop { .. } => true,
             Operator::Change
             | Operator::Delete
             | Operator::Yank
@@ -1247,7 +1260,8 @@ impl Operator {
             | Operator::RecordRegister
             | Operator::ReplayRegister
             | Operator::HelixMatch
-            | Operator::HelixJump { .. } => false,
+            | Operator::HelixJump { .. }
+            | Operator::Hop { .. } => false,
         }
     }
 }

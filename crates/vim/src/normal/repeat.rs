@@ -56,7 +56,10 @@ fn repeatable_insert(action: &ReplayableAction) -> Option<Box<dyn Action>> {
 pub(crate) fn register(editor: &mut Editor, cx: &mut Context<Vim>) {
     Vim::action(editor, cx, |vim, _: &EndRepeat, window, cx| {
         Vim::globals(cx).dot_replaying = false;
-        vim.switch_mode(Mode::Normal, false, window, cx)
+        // A repeated hop motion asks for a new label, as hop.nvim does on `.`.
+        if !matches!(vim.active_operator(), Some(Operator::Hop { .. })) {
+            vim.switch_mode(Mode::Normal, false, window, cx)
+        }
     });
 
     Vim::action(editor, cx, |vim, _: &Repeat, window, cx| {

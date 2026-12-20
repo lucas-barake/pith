@@ -1291,6 +1291,7 @@ pub struct NavigationTargetOverlay {
 pub struct NavigationOverlayLabel {
     pub text: SharedString,
     pub text_color: Hsla,
+    pub highlights: Vec<(Range<usize>, HighlightStyle)>,
     pub x_offset: Pixels,
     pub scale_factor: f32,
 }

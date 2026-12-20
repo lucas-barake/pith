@@ -7,6 +7,7 @@ mod change_list;
 mod command;
 mod digraph;
 mod helix;
+mod hop;
 mod indent;
 mod insert;
 mod mode_indicator;
@@ -21,6 +22,7 @@ mod visual;
 
 use crate::normal::paste::Paste as VimPaste;
 use collections::HashMap;
+pub use command::VimSave;
 use editor::{
     Anchor, Bias, Editor, EditorEvent, EditorSettings, MultiBufferOffset, NavigationOverlayKey,
     NavigationTargetOverlay, SelectionEffects,
@@ -992,6 +994,7 @@ impl Vim {
             normal::register(editor, cx);
             insert::register(editor, cx);
             helix::register(editor, cx);
+            hop::register(editor, cx);
             motion::register(editor, cx);
             command::register(editor, cx);
             replace::register(editor, cx);
@@ -1116,6 +1119,14 @@ impl Vim {
                         cx,
                     );
                 }
+                Operator::Hop { .. } => {
+                    if keystroke_event.action.is_none() {
+                        self.handle_hop_keystroke(&keystroke_event.keystroke, window, cx);
+                        cx.stop_propagation();
+                    } else {
+                        self.clear_operator(window, cx);
+                    }
+                }
                 operator @ Operator::HelixJump { .. } if keystroke_event.action.is_none() => {
                     let modifiers = keystroke_event.keystroke.modifiers;
                     let mut input = keystroke_event.keystroke.key.chars();
@@ -1229,6 +1240,9 @@ impl Vim {
         let prior_tx = self.current_tx;
         self.last_mode = last_mode;
         self.mode = mode;
+        if matches!(self.operator_stack.last(), Some(Operator::Hop { .. })) {
+            self.clear_hop_ui(cx);
+        }
         self.operator_stack.clear();
         self.selected_register.take();
         self.cancel_running_command(window, cx);
@@ -1403,7 +1417,7 @@ impl Vim {
                     match operator {
                         // Vim jump labels are transient navigation, so keep the
                         // user's normal cursor shape while waiting for the label.
-                        Operator::HelixJump { .. } => cursor_shape.normal,
+                        Operator::HelixJump { .. } | Operator::Hop { .. } => cursor_shape.normal,
 
                         // Navigation operators -> Block cursor
                         Operator::FindForward { .. }
@@ -1440,7 +1454,7 @@ impl Vim {
         if let Some(operator) = self.operator_stack.last() {
             if operator.is_waiting(self.mode) {
                 // Helix jump labels are commands that need to reach Vim before an active IME.
-                return !matches!(operator, Operator::HelixJump { .. });
+                return !matches!(operator, Operator::HelixJump { .. } | Operator::Hop { .. });
             }
         }
         self.editor_input_enabled()
@@ -1503,7 +1517,10 @@ impl Vim {
         }
 
         if let Some(active_operator) = active_operator {
-            if active_operator.is_waiting(self.mode) {
+            if matches!(active_operator, Operator::Hop { .. }) {
+                // Hop reads raw keys, so no Vim bindings beyond quitting may apply.
+                mode = "hop".to_string();
+            } else if active_operator.is_waiting(self.mode) {
                 if matches!(active_operator, Operator::Literal { .. }) {
                     mode = "literal".to_string();
                 } else {
@@ -1802,8 +1819,10 @@ impl Vim {
     }
 
     fn clear_operator(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.active_operator(), Some(Operator::HelixJump { .. })) {
-            self.clear_helix_jump_ui(window, cx);
+        match self.active_operator() {
+            Some(Operator::HelixJump { .. }) => self.clear_helix_jump_ui(window, cx),
+            Some(Operator::Hop { .. }) => self.clear_hop_ui(cx),
+            _ => {}
         }
         Vim::take_count(cx);
         Vim::take_forced_motion(cx);
@@ -2118,6 +2137,7 @@ impl Vim {
                     self.push_operator(Operator::SneakBackward { first_char }, window, cx);
                 }
             }
+            Some(Operator::Hop { .. }) => self.hop_text_input(&text, window, cx),
             Some(operator @ Operator::HelixJump { .. }) => {
                 if let Some(input_char) = text.chars().next() {
                     self.handle_helix_jump_input(operator, input_char, window, cx);

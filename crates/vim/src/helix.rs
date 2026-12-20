@@ -1406,6 +1406,7 @@ impl Vim {
                 label: NavigationOverlayLabel {
                     text: label_text.into(),
                     text_color: label_color,
+                    highlights: Vec::new(),
                     x_offset: -fit.left_shift,
                     scale_factor: fit.scale_factor,
                 },

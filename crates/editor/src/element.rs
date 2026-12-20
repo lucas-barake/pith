@@ -1515,7 +1515,7 @@ impl EditorElement {
             .text_size(label_text_size)
             .text_color(label.text_color)
             .line_height(context.line_height)
-            .child(label.text.clone())
+            .child(StyledText::new(label.text.clone()).with_highlights(label.highlights.clone()))
             .into_any_element();
         element.prepaint_as_root(origin, AvailableSpace::min_size(), window, cx);
 
@@ -12013,6 +12013,7 @@ mod tests {
             label: NavigationOverlayLabel {
                 text: SharedString::from(label_text),
                 text_color: Hsla::black(),
+                highlights: Vec::new(),
                 x_offset: Pixels::ZERO,
                 scale_factor: 1.0,
             },
