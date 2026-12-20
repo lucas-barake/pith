@@ -137,11 +137,7 @@ impl TextFinder {
                 return;
             };
 
-            text_picker.update(cx, |text_picker, cx| {
-                text_picker.picker.update(cx, |picker, cx| {
-                    picker.cycle_selection(window, cx);
-                });
-            })
+            text_picker.update(cx, |_, cx| cx.emit(DismissEvent));
         });
     }
 
