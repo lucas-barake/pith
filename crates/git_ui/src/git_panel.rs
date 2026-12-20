@@ -6241,7 +6241,8 @@ impl GitPanel {
         PopoverMenu::new(id.into())
             .trigger_with_tooltip(
                 IconButton::new("view-options-menu-trigger", IconName::Filter)
-                    .icon_size(IconSize::Small),
+                    .icon_size(IconSize::Small)
+                    .size(ButtonSize::Compact),
                 Tooltip::text("View Options"),
             )
             .menu(move |window, cx| {
@@ -6539,17 +6540,13 @@ impl GitPanel {
                         .child(self.render_changes_mode_menu(cx))
                         .child(
                             ButtonLike::new("diff-button")
+                                .size(ButtonSize::Compact)
                                 .child(
                                     h_flex()
                                         .gap_1()
                                         .child(
                                             Icon::new(IconName::Diff)
                                                 .size(IconSize::Small)
-                                                .color(Color::Muted),
-                                        )
-                                        .child(
-                                            Label::new("View Diff")
-                                                .size(LabelSize::Small)
                                                 .color(Color::Muted),
                                         )
                                         .when(show_diff_stat, |this| {
