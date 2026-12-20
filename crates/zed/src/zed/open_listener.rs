@@ -129,6 +129,12 @@ impl OpenRequest {
         }
 
         for url in request.urls {
+            // The OS delivers links in this app's own scheme, while the handlers
+            // below keep Zed's `zed://` paths that the app also emits internally.
+            let url = match url.strip_prefix(&format!("{}://", client::ZED_URL_SCHEME)) {
+                Some(rest) => format!("zed://{rest}"),
+                None => url,
+            };
             if let Some(server_name) = url.strip_prefix("zed-cli://") {
                 this.kind = Some(OpenRequestKind::CliConnection(connect_to_cli(server_name)?));
             } else if let Some(action_index) = url.strip_prefix("zed-dock-action://") {
@@ -1156,6 +1162,28 @@ mod tests {
             })
         );
         assert_eq!(request.open_paths, vec![path]);
+    }
+
+    #[gpui::test]
+    fn test_parse_app_scheme_urls(cx: &mut TestAppContext) {
+        let _app_state = init_test(cx);
+        let parse = |url: &str, cx: &mut TestAppContext| {
+            cx.update(|cx| {
+                let rq = RawOpenRequest {
+                    urls: vec![url.into()],
+                    ..Default::default()
+                };
+                OpenRequest::parse(rq, cx).unwrap()
+            })
+        };
+
+        let request = parse("pith://settings/vim_mode", cx);
+        assert!(matches!(
+            request.kind,
+            Some(OpenRequestKind::Setting { setting_path: Some(ref path) }) if path == "vim_mode"
+        ));
+        let request = parse("pith://open", cx);
+        assert!(matches!(request.kind, Some(OpenRequestKind::FocusApp)));
     }
 
     #[gpui::test]

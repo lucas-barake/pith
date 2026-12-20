@@ -2093,6 +2093,7 @@ fn parse_url_arg(arg: &str) -> String {
         Err(_) => {
             if arg.starts_with("file://")
                 || arg.starts_with("zed://")
+                || arg.starts_with(&format!("{}://", client::ZED_URL_SCHEME))
                 || arg.starts_with("zed-cli://")
                 || arg.starts_with("ssh://")
             {

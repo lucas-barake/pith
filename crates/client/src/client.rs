@@ -1914,8 +1914,8 @@ impl ProtoClient for Client {
     }
 }
 
-/// prefix for the zed:// url scheme
-pub const ZED_URL_SCHEME: &str = "zed";
+/// The URL scheme the app registers with the OS, so it never takes over links meant for Zed.
+pub const ZED_URL_SCHEME: &str = "pith";
 
 /// A parsed Zed link that can be handled internally by the application.
 #[derive(Debug, Clone, PartialEq, Eq)]

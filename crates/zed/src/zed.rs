@@ -1115,7 +1115,8 @@ fn register_actions(
                         Toast::new(
                             NotificationId::unique::<RegisterZedScheme>(),
                             format!(
-                                "zed:// links will now open in {}.",
+                                "{}:// links will now open in {}.",
+                                client::ZED_URL_SCHEME,
                                 ReleaseChannel::global(cx).display_name()
                             ),
                         ),
@@ -1125,7 +1126,7 @@ fn register_actions(
                 Ok(())
             })
             .detach_and_prompt_err(
-                "Error registering zed:// scheme",
+                "Error registering the URL scheme",
                 window,
                 cx,
                 |_, _, _| None,
@@ -1538,7 +1539,7 @@ fn open_about_window(cx: &mut App) {
     let open_window = cx.open_window(
         WindowOptions {
             titlebar: Some(TitlebarOptions {
-                title: Some("About Zed".into()),
+                title: Some("About Pith".into()),
                 appears_transparent: true,
                 traffic_light_position: Some(point(px(12.), px(12.))),
             }),

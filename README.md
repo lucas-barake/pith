@@ -1,58 +1,42 @@
-# Zed Lite
+# Pith
 
-A simplified fork of [Zed](https://github.com/zed-industries/zed) (based on v1.33.0): no AI, no collaboration or calls, no auto-update, vim mode on by default, git and every editor feature kept.
+Pith is a minimal code editor for people who live in vim. It is a fork of [Zed](https://github.com/zed-industries/zed) (based on v1.33.0) with the AI, collaboration, calls and auto-update removed. Vim mode is on by default, and git and every editing feature are kept.
 
-The project panel is replaced by an oil.nvim-style explorer that floats on the right of the editor. Press `-` in vim normal mode to open it at the active file's directory. It is a vim buffer: `enter` opens, `-` goes to the parent, `_` to the project root, `g.` toggles hidden files, `ctrl-s`/`ctrl-h` open in a split, `q`/`escape` close. Edit lines to rename, add lines to create (trailing `/` for directories), delete lines to delete (to the Trash), `dd` in one directory and `p` in another to move, `yy`/`p` across directories to copy; `:w` applies the changes.
+Pith is an independent project. It is not affiliated with, endorsed by or supported by Zed Industries, Inc. "Zed" is a trademark of Zed Industries.
 
-Install: `script/install-zed-lite` builds the release app and installs `/Applications/Zed Lite.app`. Config lives in `~/.config/zedlite` (seeded from `~/.config/zed` on first install).
+## What is different from Zed
 
----
+- **No AI.** No agent panel, assistant, edit predictions or language model settings.
+- **No collaboration or calls.** No channels, screen sharing or audio.
+- **No auto-update and no telemetry.**
+- **Vim everywhere**, on by default.
+- **No project panel.** Press `-` in normal mode to open an oil.nvim style file pane that floats on the right of the editor, so the open file stays visible. It works even when no file is open.
+  - It is a vim buffer: `enter` opens, `-` goes to the parent directory, `_` goes to the project root, `g.` toggles hidden files, `ctrl-s` and `ctrl-h` open in a split, `q` and `escape` close it.
+  - Edit lines to rename, add lines to create (end with `/` for a directory), and delete lines to delete (to the Trash). `dd` in one directory and `p` in another moves a file, `yy` and `p` copies it. `:w` applies the changes after a confirmation.
+- **Word jumping on `gw`**, ported from hop.nvim's `HopWord`. Every word on screen gets a label, nearest first, and typing the label jumps there. It works with operators (`dgw`), in visual mode, with counts and with `.`.
+- **Extensions install from git.** Pith does not use Zed's extension store. Install an extension with "Install Extension from Git URL" on the extensions page, or a local folder with "Install Dev Extension". Extensions are built locally, so Rust extensions need [rustup](https://rustup.rs).
+- **Built in look.** The Dim Night theme and the Charmed Icons file icons ship with the app.
 
-# Zed
+## Install (macOS)
 
-[![Zed](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/zed-industries/zed/main/assets/badge/v0.json)](https://zed.dev)
-[![CI](https://github.com/zed-industries/zed/actions/workflows/run_tests.yml/badge.svg)](https://github.com/zed-industries/zed/actions/workflows/run_tests.yml)
+You need Xcode, the Xcode command line tools and [rustup](https://rustup.rs). On macOS 26 also run `xcodebuild -downloadComponent MetalToolchain`. Then:
 
-Welcome to Zed, a high-performance, multiplayer code editor from the creators of [Atom](https://github.com/atom/atom) and [Tree-sitter](https://github.com/tree-sitter/tree-sitter).
+```sh
+script/install-pith
+```
 
----
+This builds a release app, signs it ad hoc and installs `/Applications/Pith.app`. The first install copies your Zed settings, keymap, tasks, snippets and themes from `~/.config/zed` into `~/.config/pith`. After that the two editors are configured separately.
 
-### Installation
+Other platforms build from the same source as Zed, but only macOS is tested.
 
-On macOS, Linux, and Windows you can [download Zed directly](https://zed.dev/download) or install Zed via your local package manager ([macOS](https://zed.dev/docs/installation#macos)/[Linux](https://zed.dev/docs/linux#installing-via-a-package-manager)/[Windows](https://zed.dev/docs/windows#package-managers)).
+## Licensing
 
-Other platforms are not yet available:
+Pith is a modified version of Zed. The source code is licensed primarily under GPL-3.0-or-later ([LICENSE-GPL](LICENSE-GPL)), with Apache-2.0 components where marked ([LICENSE-APACHE](LICENSE-APACHE)), the same as Zed.
 
-- Web ([tracking discussion](https://github.com/zed-industries/zed/discussions/26195))
+Third party assets:
 
-### Developing Zed
+- The app icon and the logo in `assets/images/zed_logo.svg` are drawn from the Lucide icon `circle-dot`, under the ISC license ([crates/zed/resources/LICENSE-LUCIDE](crates/zed/resources/LICENSE-LUCIDE)).
+- The file icons in `assets/icons/charmed` come from [Charmed Icons](https://github.com/littensy/charmed-icons) by littensy, under the MIT license ([assets/icons/charmed/LICENSE.md](assets/icons/charmed/LICENSE.md)).
+- Zed's own interface icons are mostly sourced from Lucide ([assets/icons/LICENSES](assets/icons/LICENSES)).
 
-- [Building Zed for macOS](./docs/src/development/macos.md)
-- [Building Zed for Linux](./docs/src/development/linux.md)
-- [Building Zed for Windows](./docs/src/development/windows.md)
-
-### Contributing
-
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for ways you can contribute to Zed.
-
-Also... we're hiring! Check out our [jobs](https://zed.dev/jobs) page for open roles.
-
-### Licensing
-
-Zed source code is licensed primarily under GPL-3.0-or-later, with Apache-2.0 components where marked.
-
-License information for third party dependencies must be correctly provided for CI to pass.
-
-We use [`cargo-about`](https://github.com/EmbarkStudios/cargo-about) to automatically comply with open source licenses. If CI is failing, check the following:
-
-- Is it showing a `no license specified` error for a crate you've created? If so, add `publish = false` under `[package]` in your crate's Cargo.toml.
-- Is the error `failed to satisfy license requirements` for a dependency? If so, first determine what license the project has and whether this system is sufficient to comply with this license's requirements. If you're unsure, ask a lawyer. Once you've verified that this system is acceptable add the license's SPDX identifier to the `accepted` array in `script/licenses/zed-licenses.toml`.
-- Is `cargo-about` unable to find the license for a dependency? If so, add a clarification field at the end of `script/licenses/zed-licenses.toml`, as specified in the [cargo-about book](https://embarkstudios.github.io/cargo-about/cli/generate/config.html#crate-configuration).
-
-## Sponsorship
-
-Zed is developed by **Zed Industries, Inc.**, a for-profit company.
-
-If you’d like to financially support the project, you can do so via GitHub Sponsors.
-Sponsorships go directly to Zed Industries and are used as general company revenue.
-There are no perks or entitlements associated with sponsorship.
+Licenses for third party Rust dependencies are tracked with [`cargo-about`](https://github.com/EmbarkStudios/cargo-about), configured in `script/licenses/zed-licenses.toml`.
