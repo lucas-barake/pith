@@ -36,7 +36,7 @@ Pith is a modified version of Zed. The source code is licensed primarily under G
 Third party assets:
 
 - The app icon and the logo in `assets/images/zed_logo.svg` are drawn from the Lucide icon `circle-dot`, under the ISC license ([crates/zed/resources/LICENSE-LUCIDE](crates/zed/resources/LICENSE-LUCIDE)).
-- The file icons in `assets/icons/charmed` come from [Charmed Icons](https://github.com/littensy/charmed-icons) by littensy, under the MIT license ([assets/icons/charmed/LICENSE.md](assets/icons/charmed/LICENSE.md)).
+- The file icons in `assets/icon_themes/charmed` come from [Charmed Icons](https://github.com/littensy/charmed-icons) by littensy, under the MIT license ([assets/icon_themes/charmed/LICENSE.md](assets/icon_themes/charmed/LICENSE.md)).
 - Zed's own interface icons are mostly sourced from Lucide ([assets/icons/LICENSES](assets/icons/LICENSES)).
 
 Licenses for third party Rust dependencies are tracked with [`cargo-about`](https://github.com/EmbarkStudios/cargo-about), configured in `script/licenses/zed-licenses.toml`.

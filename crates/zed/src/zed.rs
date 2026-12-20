@@ -5754,7 +5754,7 @@ mod tests {
                 .chain(theme.directory_icons.collapsed.clone())
                 .chain(theme.directory_icons.expanded.clone());
             for path in paths {
-                assert!(path.starts_with("icons/charmed/"), "{name}: {path}");
+                assert!(path.starts_with("icon_themes/charmed/"), "{name}: {path}");
                 assert!(
                     Assets.load(&path).unwrap().is_some(),
                     "{name}: {path} is not embedded"

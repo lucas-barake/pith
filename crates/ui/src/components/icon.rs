@@ -135,6 +135,8 @@ pub fn git_hosting_provider_icon(provider_name: &str) -> IconName {
 enum IconSource {
     /// An SVG embedded in the Zed binary.
     Embedded(SharedString),
+    /// An icon theme image embedded in the binary, drawn in its own colors.
+    EmbeddedImage(SharedString),
     /// An image file located at the specified path.
     ///
     /// Currently our SVG renderer is missing support for rendering polychrome SVGs.
@@ -169,11 +171,14 @@ impl Icon {
 
     /// Create an icon from a path. Uses a heuristic to determine if it's embedded or external:
     /// - Paths starting with "icons/" are treated as embedded SVGs
+    /// - Paths starting with "icon_themes/" are treated as embedded icon theme images
     /// - Other paths are treated as external raster images (from icon themes)
     pub fn from_path(path: impl Into<SharedString>) -> Self {
         let path = path.into();
         let source = if path.starts_with("icons/") {
             IconSource::Embedded(path)
+        } else if path.starts_with("icon_themes/") {
+            IconSource::EmbeddedImage(path)
         } else {
             IconSource::External(Arc::from(PathBuf::from(path.as_ref())))
         };
@@ -256,6 +261,12 @@ impl RenderOnce for Icon {
                     .size(self.size)
                     .flex_none()
                     .text_color(color)
+                    .into_any_element();
+            }
+            IconSource::EmbeddedImage(path) => {
+                return img(path)
+                    .size(self.size)
+                    .flex_none()
                     .into_any_element();
             }
         };
