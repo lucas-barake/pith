@@ -260,66 +260,66 @@ impl Render for TitleBar {
             }
         }
 
+        let mut render_project_items =
+            title_bar_settings.show_branch_name || title_bar_settings.show_project_items;
+        let left_items = h_flex()
+            .h_full()
+            .gap_0p5()
+            .when_some(
+                self.application_menu.clone().filter(|_| !show_menus),
+                |title_bar, menu| {
+                    // Hide the project/branch items to make room when the
+                    // menu bar is expanded -- except in accessible mode,
+                    // where the menu bar is always expanded but those
+                    // controls must still remain reachable.
+                    render_project_items &= !menu.update(cx, |menu, cx| menu.all_menus_shown(cx))
+                        || cx.accessible_mode();
+                    title_bar.child(menu)
+                },
+            )
+            .children(self.render_restricted_mode(cx))
+            .when(
+                render_project_items && title_bar_settings.show_project_items,
+                |title_bar| title_bar.children(self.render_project_host(cx)),
+            )
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+
+        let project_capsule = render_project_items.then(|| {
+            let project_name = title_bar_settings.show_project_items.then(|| {
+                self.render_project_name(project_name, window, cx)
+                    .into_any_element()
+            });
+            let worktree_and_branch =
+                repository
+                    .filter(|_| is_git_enabled)
+                    .and_then(|repository| {
+                        self.render_worktree_and_branch(repository, linked_worktree_name, cx)
+                    });
+            let show_divider = project_name.is_some() && worktree_and_branch.is_some();
+            self.render_project_capsule(project_name, show_divider, worktree_and_branch, window, cx)
+        });
+
+        let right_items = h_flex()
+            .pr_1()
+            .gap_1()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(self.update_version.clone())
+            .when(TitleBarSettings::get_global(cx).show_user_menu, |this| {
+                this.child(self.render_user_menu_button(cx))
+            });
+
         children.push(
             h_flex()
+                .relative()
+                .w_full()
                 .h_full()
-                .gap_0p5()
-                .map(|title_bar| {
-                    let mut render_project_items = title_bar_settings.show_branch_name
-                        || title_bar_settings.show_project_items;
-                    title_bar
-                        .when_some(
-                            self.application_menu.clone().filter(|_| !show_menus),
-                            |title_bar, menu| {
-                                // Hide the project/branch items to make room when the
-                                // menu bar is expanded -- except in accessible mode,
-                                // where the menu bar is always expanded but those
-                                // controls must still remain reachable.
-                                render_project_items &= !menu
-                                    .update(cx, |menu, cx| menu.all_menus_shown(cx))
-                                    || cx.accessible_mode();
-                                title_bar.child(menu)
-                            },
-                        )
-                        .children(self.render_restricted_mode(cx))
-                        .when(render_project_items, |title_bar| {
-                            title_bar
-                                .when(title_bar_settings.show_project_items, |title_bar| {
-                                    title_bar
-                                        .children(self.render_project_host(cx))
-                                        .child(self.render_project_name(project_name, window, cx))
-                                })
-                                .when_some(
-                                    repository.filter(|_| is_git_enabled),
-                                    |title_bar, repository| {
-                                        title_bar.children(self.render_worktree_and_branch(
-                                            repository,
-                                            linked_worktree_name,
-                                            cx,
-                                        ))
-                                    },
-                                )
-                        })
+                .justify_between()
+                .children(project_capsule)
+                .child(left_items)
+                .when(title_bar_settings.show_onboarding_banner, |this| {
+                    this.children(self.banner.clone())
                 })
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .into_any_element(),
-        );
-
-        if title_bar_settings.show_onboarding_banner {
-            if let Some(banner) = &self.banner {
-                children.push(banner.clone().into_any_element())
-            }
-        }
-
-        children.push(
-            h_flex()
-                .pr_1()
-                .gap_1()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(self.update_version.clone())
-                .when(TitleBarSettings::get_global(cx).show_user_menu, |this| {
-                    this.child(self.render_user_menu_button(cx))
-                })
+                .child(right_items)
                 .into_any_element(),
         );
 
@@ -601,6 +601,55 @@ impl TitleBar {
         )
     }
 
+    /// Lays the project and branch out as one capsule centered on the window
+    /// rather than on the space left of the traffic lights.
+    fn render_project_capsule(
+        &self,
+        project_name: Option<AnyElement>,
+        show_divider: bool,
+        worktree_and_branch: Option<AnyElement>,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        let colors = cx.theme().colors();
+        let traffic_light_offset = if cfg!(target_os = "macos")
+            && !window.is_fullscreen()
+            && !window.is_simple_fullscreen()
+        {
+            px(ui::utils::TRAFFIC_LIGHT_PADDING)
+        } else {
+            px(0.)
+        };
+
+        h_flex()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(-traffic_light_offset)
+            .right_0()
+            .justify_center()
+            .child(
+                h_flex()
+                    .id("title-bar-project-capsule")
+                    .h_6()
+                    .min_w(rems(18.))
+                    .px_1()
+                    .gap_1()
+                    .justify_center()
+                    .rounded_lg()
+                    .bg(colors.element_background)
+                    .border_1()
+                    .border_color(colors.border_variant.opacity(0.6))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .children(project_name)
+                    .when(show_divider, |this| {
+                        this.child(div().w_px().h_3().bg(colors.border_variant))
+                    })
+                    .children(worktree_and_branch),
+            )
+            .into_any_element()
+    }
+
     pub fn render_restricted_mode(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let has_restricted_worktrees =
             TrustedWorktrees::has_restricted_worktrees(&self.project.read(cx).worktree_store(), cx);
@@ -827,9 +876,10 @@ impl TitleBar {
                 };
 
                 let trigger = if is_detached_head {
-                    Button::new("project_branch_trigger", "Create Branch")
+                    Button::new("project_branch_trigger", branch_name)
                         .selected_style(ButtonStyle::Tinted(TintColor::Accent))
                         .label_size(LabelSize::Small)
+                        .color(Color::Muted)
                         .tab_index(0isize)
                         .start_icon(
                             Icon::new(IconName::GitBranchPlus)
