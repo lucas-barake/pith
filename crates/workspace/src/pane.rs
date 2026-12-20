@@ -440,6 +440,7 @@ pub struct Pane {
     /// Is None if navigation buttons are permanently turned off (and should not react to setting changes).
     /// Otherwise, when `display_nav_history_buttons` is Some, it determines whether nav buttons should be displayed.
     display_nav_history_buttons: Option<bool>,
+    tab_bar_in_title_bar: bool,
     double_click_dispatch_action: Box<dyn Action>,
     save_modals_spawned: HashSet<EntityId>,
     pub new_item_context_menu_handle: PopoverMenuHandle<ContextMenu>,
@@ -606,6 +607,7 @@ impl Pane {
             render_tab_bar_buttons: Rc::new(default_render_tab_bar_buttons),
             render_tab_bar: Rc::new(Self::render_tab_bar),
             show_tab_bar_buttons: TabBarSettings::get_global(cx).show_tab_bar_buttons,
+            tab_bar_in_title_bar: false,
             display_nav_history_buttons: Some(
                 TabBarSettings::get_global(cx).show_nav_history_buttons,
             ),
@@ -3469,6 +3471,23 @@ impl Pane {
             })
     }
 
+    /// Renders this pane's tabs for the window's title bar, which hosts them
+    /// while the center holds a single pane. The tabs keep every behavior of
+    /// the pane's own tab bar, since they are the same elements.
+    pub fn render_tab_bar_in_title_bar(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Pane>,
+    ) -> Option<AnyElement> {
+        if self.items.is_empty() {
+            return None;
+        }
+        self.tab_bar_in_title_bar = true;
+        let tab_bar = self.render_tab_bar(window, cx);
+        self.tab_bar_in_title_bar = false;
+        Some(tab_bar)
+    }
+
     fn render_tab_bar(&mut self, window: &mut Window, cx: &mut Context<Pane>) -> AnyElement {
         if self.workspace.upgrade().is_none() {
             return gpui::Empty.into_any();
@@ -3549,7 +3568,12 @@ impl Pane {
         let tab_bar_settings = TabBarSettings::get_global(cx);
         let use_separate_rows = tab_bar_settings.show_pinned_tabs_in_separate_row;
 
-        if use_separate_rows && !pinned_tabs.is_empty() && !unpinned_tabs.is_empty() {
+        // The title bar has room for one row of tabs.
+        if use_separate_rows
+            && !self.tab_bar_in_title_bar
+            && !pinned_tabs.is_empty()
+            && !unpinned_tabs.is_empty()
+        {
             self.render_two_row_tab_bar(
                 pinned_tabs,
                 unpinned_tabs,
@@ -3614,7 +3638,7 @@ impl Pane {
     ) -> AnyElement {
         let tab_bar = self
             .configure_tab_bar_start(
-                TabBar::new("tab_bar"),
+                TabBar::new("tab_bar").embedded(self.tab_bar_in_title_bar),
                 navigate_backward,
                 navigate_forward,
                 window,
@@ -3652,7 +3676,7 @@ impl Pane {
     ) -> AnyElement {
         let pinned_tab_bar = self
             .configure_tab_bar_start(
-                TabBar::new("pinned_tab_bar"),
+                TabBar::new("pinned_tab_bar").embedded(self.tab_bar_in_title_bar),
                 navigate_backward,
                 navigate_forward,
                 window,
@@ -3672,11 +3696,9 @@ impl Pane {
             .flex_none()
             .child(pinned_tab_bar)
             .child(
-                TabBar::new("unpinned_tab_bar").child(self.render_unpinned_tabs_container(
-                    unpinned_tabs,
-                    tab_count,
-                    cx,
-                )),
+                TabBar::new("unpinned_tab_bar")
+                    .embedded(self.tab_bar_in_title_bar)
+                    .child(self.render_unpinned_tabs_container(unpinned_tabs, tab_count, cx)),
             )
             .into_any_element()
     }

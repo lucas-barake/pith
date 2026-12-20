@@ -11,6 +11,7 @@ pub struct TabBar {
     children: SmallVec<[AnyElement; 2]>,
     end_children: SmallVec<[AnyElement; 2]>,
     scroll_handle: Option<ScrollHandle>,
+    embedded: bool,
 }
 
 impl TabBar {
@@ -21,7 +22,15 @@ impl TabBar {
             children: SmallVec::new(),
             end_children: SmallVec::new(),
             scroll_handle: None,
+            embedded: false,
         }
+    }
+
+    /// Draws the bar without its own background and at its parent's height, for
+    /// hosting the tabs inside another strip such as the window's title bar.
+    pub fn embedded(mut self, embedded: bool) -> Self {
+        self.embedded = embedded;
+        self
     }
 
     pub fn track_scroll(mut self, scroll_handle: &ScrollHandle) -> Self {
@@ -97,8 +106,14 @@ impl RenderOnce for TabBar {
             .flex()
             .flex_none()
             .w_full()
-            .h(Tab::container_height(cx))
-            .bg(cx.theme().colors().tab_bar_background)
+            .map(|this| {
+                if self.embedded {
+                    this.h_full()
+                } else {
+                    this.h(Tab::container_height(cx))
+                        .bg(cx.theme().colors().tab_bar_background)
+                }
+            })
             .when(!self.start_children.is_empty(), |this| {
                 this.child(
                     h_flex()
