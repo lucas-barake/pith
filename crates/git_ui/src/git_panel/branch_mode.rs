@@ -714,6 +714,7 @@ impl GitPanel {
             .with_handle(self.changes_mode_menu_handle.clone())
             .trigger_with_tooltip(
                 Button::new("git-panel-changes-mode-trigger", label)
+                    .size(ButtonSize::Compact)
                     .label_size(LabelSize::Small)
                     .end_icon(
                         Icon::new(IconName::ChevronDown)
