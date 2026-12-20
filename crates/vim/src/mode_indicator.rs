@@ -102,6 +102,16 @@ impl Render for ModeIndicator {
         let theme = cx.theme();
         let colors = theme.colors();
         let system_transparent = gpui::hsla(0.0, 0.0, 0.0, 0.0);
+        let vim_mode_text = match mode {
+            crate::state::Mode::Normal => colors.vim_normal_foreground,
+            crate::state::Mode::Insert => colors.vim_insert_foreground,
+            crate::state::Mode::Replace => colors.vim_replace_foreground,
+            crate::state::Mode::Visual => colors.vim_visual_foreground,
+            crate::state::Mode::VisualLine => colors.vim_visual_line_foreground,
+            crate::state::Mode::VisualBlock => colors.vim_visual_block_foreground,
+            crate::state::Mode::HelixNormal => colors.vim_helix_normal_foreground,
+            crate::state::Mode::HelixSelect => colors.vim_helix_select_foreground,
+        };
         let bg_color = match mode {
             crate::state::Mode::Normal => colors.vim_normal_background,
             crate::state::Mode::Insert => colors.vim_insert_background,
@@ -137,7 +147,8 @@ impl Render for ModeIndicator {
         };
         h_flex()
             .h(ButtonSize::Default.rems())
-            .gap_1()
+            .gap_2()
+            .flex_row_reverse()
             .when(!label.is_empty(), |el| {
                 el.child(
                     Label::new(label)
@@ -153,18 +164,21 @@ impl Render for ModeIndicator {
                             .weight(FontWeight::MEDIUM),
                     );
                 }
-                // The theme's mode color marks the mode as a dot and tinted
-                // text instead of a filled badge, keeping the status line quiet.
                 el.child(
                     h_flex()
-                        .min_w(rems(6.5))
-                        .gap_1p5()
-                        .child(div().size_1p5().rounded_full().bg(bg_color))
+                        .h(ButtonSize::Default.rems())
+                        .min_w(rems(6.))
+                        .px_2()
+                        .justify_center()
+                        .rounded_md()
+                        .bg(bg_color)
                         .child(
                             Label::new(mode)
                                 .size(LabelSize::Small)
-                                .weight(FontWeight::MEDIUM)
-                                .color(Color::Custom(bg_color)),
+                                .weight(FontWeight::BOLD)
+                                .when(vim_mode_text != system_transparent, |el| {
+                                    el.color(Color::Custom(vim_mode_text))
+                                }),
                         ),
                 )
             })
