@@ -148,8 +148,9 @@ impl Render for StatusBar {
             )
             .w_full()
             .justify_between()
-            .gap(DynamicSpacing::Base08.rems(cx))
-            .p(DynamicSpacing::Base04.rems(cx))
+            .gap(DynamicSpacing::Base16.rems(cx))
+            .px(DynamicSpacing::Base12.rems(cx))
+            .py(DynamicSpacing::Base02.rems(cx))
             .bg(cx.theme().colors().status_bar_background)
             .map(|el| match window.window_decorations() {
                 Decorations::Server => el,
@@ -192,7 +193,7 @@ impl StatusBar {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         h_flex()
-            .gap_1()
+            .gap_2()
             .min_w_0()
             .overflow_x_hidden()
             .when(
@@ -211,7 +212,7 @@ impl StatusBar {
     ) -> impl IntoElement {
         h_flex()
             .flex_shrink_0()
-            .gap_1()
+            .gap_2()
             .overflow_x_hidden()
             .children(
                 self.right_items
