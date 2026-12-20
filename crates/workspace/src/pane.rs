@@ -441,6 +441,7 @@ pub struct Pane {
     /// Otherwise, when `display_nav_history_buttons` is Some, it determines whether nav buttons should be displayed.
     display_nav_history_buttons: Option<bool>,
     tab_bar_in_title_bar: bool,
+    rendered_empty: bool,
     double_click_dispatch_action: Box<dyn Action>,
     save_modals_spawned: HashSet<EntityId>,
     pub new_item_context_menu_handle: PopoverMenuHandle<ContextMenu>,
@@ -608,6 +609,7 @@ impl Pane {
             render_tab_bar: Rc::new(Self::render_tab_bar),
             show_tab_bar_buttons: TabBarSettings::get_global(cx).show_tab_bar_buttons,
             tab_bar_in_title_bar: false,
+            rendered_empty: false,
             display_nav_history_buttons: Some(
                 TabBarSettings::get_global(cx).show_nav_history_buttons,
             ),
@@ -4446,6 +4448,7 @@ impl Pane {
                     .w_full()
                     .justify_between()
                     .gap_8()
+                    .debug_selector(move || format!("empty-pane-hint: {label}"))
                     .child(Label::new(label).color(Color::Muted))
                     .child(key_binding.size(rems_from_px(14_f32)))
             })
@@ -4470,9 +4473,17 @@ impl Render for Pane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut key_context = KeyContext::new_with_defaults(cx.platform_info().os);
         key_context.add("Pane");
-        if self.active_item().is_none() {
+        let is_empty = self.active_item().is_none();
+        if is_empty {
             key_context.add("EmptyPane");
+            // Binding lookups read the previous frame's key contexts, so the
+            // hints drawn in the frame that first adds "EmptyPane" miss the
+            // bindings that only exist in it. Draw once more after it lands.
+            if !self.rendered_empty {
+                cx.on_next_frame(window, |_, _, cx| cx.notify());
+            }
         }
+        self.rendered_empty = is_empty;
 
         self.toolbar
             .read(cx)
@@ -5240,6 +5251,48 @@ mod tests {
             }
             is_dragged_tab
         }
+    }
+
+    mod empty_pane_actions {
+        gpui::actions!(oil, [Open]);
+    }
+
+    #[gpui::test]
+    async fn test_empty_pane_hints_show_bindings_from_the_empty_pane_context(
+        cx: &mut TestAppContext,
+    ) {
+        init_test(cx);
+        cx.update(|cx| {
+            cx.bind_keys([gpui::KeyBinding::new(
+                "-",
+                empty_pane_actions::Open,
+                Some("EmptyPane"),
+            )])
+        });
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(util::path!("/root"), serde_json::json!({ "a.txt": "" }))
+            .await;
+        let project = Project::test(fs, [util::path!("/root").as_ref()], cx).await;
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| Workspace::test_new(project.clone(), window, cx));
+        let pane = workspace.read_with(cx, |workspace, _| workspace.active_pane().clone());
+
+        add_labeled_item(&pane, "A", false, cx);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("empty-pane-hint: Browse Files").is_none());
+
+        pane.update_in(cx, |pane, window, cx| {
+            let item_id = pane.active_item().unwrap().item_id();
+            pane.remove_item(item_id, false, false, window, cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+
+        assert!(
+            cx.debug_bounds("empty-pane-hint: Browse Files").is_some(),
+            "the hint bound only in the EmptyPane context is missing after the last item closed"
+        );
     }
 
     #[gpui::test]
