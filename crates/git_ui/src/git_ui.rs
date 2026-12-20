@@ -1319,7 +1319,7 @@ pub(crate) fn render_split_button_chevron_trigger(
         .layer(ElevationIndex::ModalSurface)
         .selected_style(ButtonStyle::Tinted(TintColor::Accent))
         .width(chevron_button_size)
-        .height(chevron_button_size.into())
+        .height(ButtonSize::Compact.rems().into())
         .child(Icon::new(chevron_icon).size(IconSize::XSmall))
 }
 
