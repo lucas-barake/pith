@@ -6760,17 +6760,24 @@ impl GitPanel {
                 )
             })
             .child(
-                panel_editor_container(window, cx)
-                    .id("commit-editor-container")
-                    .w_full()
+                v_flex()
+                    .p_2()
                     .when(self.commit_editor_layout.is_expanded(), |this| {
                         this.flex_1().min_h_0()
                     })
-                    .border_t_1()
+                    .child(
+                panel_editor_container(window, cx)
+                    .id("commit-editor-container")
+                    .when(self.commit_editor_layout.is_expanded(), |this| {
+                        this.flex_1().min_h_0()
+                    })
+                    .overflow_hidden()
+                    .rounded(px(10.))
+                    .border_1()
                     .border_color(if title_exceeds_limit {
                         cx.theme().status().warning_border
                     } else {
-                        cx.theme().colors().border
+                        cx.theme().colors().border_variant
                     })
                     .when(!collapsed, |this| {
                         this.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
@@ -6812,6 +6819,7 @@ impl GitPanel {
                             .justify_between()
                             .child(toggle_commit_editor_button)
                             .child(self.render_commit_button(cx)),
+                    ),
                     ),
             );
 
@@ -8128,7 +8136,7 @@ impl GitPanel {
     }
 
     fn list_item_height(&self) -> Rems {
-        rems(1.75)
+        rems(2.)
     }
 
     fn render_list_header(
@@ -8679,16 +8687,15 @@ impl GitPanel {
         h_flex()
             .id(id)
             .h(self.list_item_height())
-            .w_full()
             .pl_2p5()
             .pr_1()
             .gap_1p5()
-            .border_1()
-            .border_r_2()
+            .mx_1()
+            .rounded_md()
             .when(selected && self.is_list_focused(window), |el| {
-                el.border_color(cx.theme().colors().panel_focused_border)
+                el.bg(cx.theme().colors().element_selected)
             })
-            .bg(base_bg)
+            .when(!(selected && self.is_list_focused(window)), |el| el.bg(base_bg))
             .hover(|s| s.bg(hover_bg))
             .active(|s| s.bg(active_bg))
             .child(
@@ -8923,17 +8930,16 @@ impl GitPanel {
             .id(id)
             .h(self.list_item_height())
             .min_w_0()
-            .w_full()
             .pl_2p5()
             .pr_1()
             .gap_1p5()
             .justify_between()
-            .border_1()
-            .border_r_2()
+            .mx_1()
+            .rounded_md()
             .when(selected && self.is_list_focused(window), |el| {
-                el.border_color(cx.theme().colors().panel_focused_border)
+                el.bg(cx.theme().colors().element_selected)
             })
-            .bg(base_bg)
+            .when(!(selected && self.is_list_focused(window)), |el| el.bg(base_bg))
             .hover(|s| s.bg(hover_bg))
             .active(|s| s.bg(active_bg))
             .child(name_row)
