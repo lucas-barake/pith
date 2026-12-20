@@ -1,8 +1,8 @@
 use crate::{
     Event, ExtensionIndex, ExtensionIndexEntry, ExtensionIndexLanguageEntry,
-    ExtensionIndexThemeEntry, ExtensionManifest, ExtensionStore, GrammarManifestEntry,
-    MAX_REMOTE_SYNC_ATTEMPTS, MAX_REMOTE_SYNC_RETRY_DELAY, RELOAD_DEBOUNCE_DURATION,
-    REMOTE_SYNC_TIMEOUT, SchemaVersion,
+    ExtensionIndexThemeEntry, ExtensionManifest, ExtensionStore, GitExtensionSource,
+    GrammarManifestEntry, MAX_REMOTE_SYNC_ATTEMPTS, MAX_REMOTE_SYNC_RETRY_DELAY,
+    RELOAD_DEBOUNCE_DURATION, REMOTE_SYNC_TIMEOUT, SchemaVersion,
     headless_host::{
         ExtensionVersion, HeadlessExtensionStore, LoadedExtension, STALE_UPLOAD_TTL,
         hash_directory_contents, remove_stale_uploads,
@@ -110,6 +110,7 @@ fn remote_sync_entry(id: &str, manifest_body: &str) -> ExtensionIndexEntry {
     ExtensionIndexEntry {
         manifest: Arc::new(toml::from_str(&manifest).unwrap()),
         dev: false,
+        from_git: false,
     }
 }
 
@@ -412,6 +413,7 @@ async fn test_extension_store(cx: &mut TestAppContext) {
                         language_model_providers: BTreeMap::default(),
                     }),
                     dev: false,
+                    from_git: false,
                 },
             ),
             (
@@ -443,6 +445,7 @@ async fn test_extension_store(cx: &mut TestAppContext) {
                         language_model_providers: BTreeMap::default(),
                     }),
                     dev: false,
+                    from_git: false,
                 },
             ),
         ]
@@ -628,6 +631,7 @@ async fn test_extension_store(cx: &mut TestAppContext) {
                 language_model_providers: BTreeMap::default(),
             }),
             dev: false,
+            from_git: false,
         },
     );
     expected_index.themes.insert(
@@ -4360,5 +4364,358 @@ impl Extension for FakeExtension {
         _config: SpawnInTerminal,
     ) -> anyhow::Result<DebugRequest> {
         anyhow::bail!("not supported by FakeExtension")
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git")
+        .current_dir(dir)
+        .args([
+            "-c",
+            "user.name=Extension Author",
+            "-c",
+            "user.email=author@example.com",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "tag.gpgsign=false",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap().trim().to_string()
+}
+
+/// Replaces the contents of `repo` with a theme extension and commits it.
+fn commit_theme_extension(repo: &Path, id: &str, version: &str, theme_name: &str) {
+    for entry in std::fs::read_dir(repo).unwrap() {
+        let path = entry.unwrap().path();
+        if path.file_name().unwrap() != ".git" {
+            std::fs::remove_dir_all(&path)
+                .or_else(|_| std::fs::remove_file(&path))
+                .unwrap();
+        }
+    }
+    std::fs::write(
+        repo.join("extension.toml"),
+        format!(
+            "id = \"{id}\"\nname = \"Git Theme\"\nversion = \"{version}\"\nschema_version = 1\n"
+        ),
+    )
+    .unwrap();
+    let theme_file_name = format!("{}.json", theme_name.to_lowercase().replace(' ', "-"));
+    std::fs::create_dir(repo.join("themes")).unwrap();
+    std::fs::write(
+        repo.join("themes").join(theme_file_name),
+        json!({
+            "name": theme_name,
+            "author": "Extension Author",
+            "themes": [{ "name": theme_name, "appearance": "dark", "style": {} }],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    git(repo, &["add", "--all"]);
+    git(repo, &["commit", "--quiet", "-m", version]);
+}
+
+/// A git repository standing in for the remote that
+/// `GitExtensionSource::parse` would point at over http(s).
+fn new_git_remote() -> (TempTree, PathBuf) {
+    let tree = TempTree::new(json!({}));
+    let path = tree.path().canonicalize().unwrap();
+    git(&path, &["init", "--quiet", "-b", "main"]);
+    (tree, path)
+}
+
+fn local_git_source(repo: &Path, git_ref: Option<&str>) -> GitExtensionSource {
+    GitExtensionSource {
+        url: repo.to_str().unwrap().to_string(),
+        git_ref: git_ref.map(str::to_string),
+    }
+}
+
+fn new_store_on_real_fs(
+    extensions_dir: &Path,
+    cx: &mut TestAppContext,
+) -> (Entity<ExtensionStore>, Arc<ThemeRegistry>, gpui::Task<()>) {
+    let fs = RealFs::new(None, cx.executor());
+    let proxy = Arc::new(ExtensionHostProxy::new());
+    let theme_registry = Arc::new(ThemeRegistry::new(Box::new(())));
+    theme_extension::init(proxy.clone(), theme_registry.clone(), cx.executor());
+    let http_client = FakeHttpClient::with_200_response();
+    let store = cx.new(|cx| {
+        ExtensionStore::new(
+            extensions_dir.to_path_buf(),
+            None,
+            proxy,
+            fs,
+            http_client.clone(),
+            http_client,
+            None,
+            managed_resources(cx),
+            cx,
+        )
+    });
+
+    let mut events = cx.events(&store);
+    let executor = cx.executor();
+    let advance_reload_debounce = cx.executor().spawn(async move {
+        while let Some(event) = events.next().await {
+            if let Event::StartedReloading = event {
+                executor.advance_clock(RELOAD_DEBOUNCE_DURATION);
+            }
+        }
+    });
+    (store, theme_registry, advance_reload_debounce)
+}
+
+fn theme_names(theme_registry: &ThemeRegistry) -> Vec<String> {
+    theme_registry
+        .list_names()
+        .into_iter()
+        .map(|name| name.to_string())
+        .filter(|name| name.starts_with("Git Theme"))
+        .collect()
+}
+
+fn dir_entries(dir: &Path) -> Vec<String> {
+    let mut entries = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect::<Vec<_>>();
+    entries.sort();
+    entries
+}
+
+#[gpui::test]
+async fn test_install_update_and_uninstall_extension_from_git(cx: &mut TestAppContext) {
+    init_test(cx);
+    cx.executor().allow_parking();
+
+    let (_remote_tree, remote) = new_git_remote();
+    commit_theme_extension(&remote, "git-theme", "1.0.0", "Git Theme One");
+
+    let extensions_tree = TempTree::new(json!({ "installed": {}, "work": {} }));
+    let extensions_dir = extensions_tree.path().canonicalize().unwrap();
+    let (store, theme_registry, _advance_reload_debounce) =
+        new_store_on_real_fs(&extensions_dir, cx);
+
+    let extension_id = store
+        .update(cx, |store, cx| {
+            store.install_extension_from_git(local_git_source(&remote, None), cx)
+        })
+        .await
+        .unwrap();
+    assert_eq!(extension_id.as_ref(), "git-theme");
+
+    let checkout_dir = extensions_dir.join("git").join("git-theme");
+    store.read_with(cx, |store, _| {
+        let entry = &store.installed_extensions()["git-theme"];
+        assert!(entry.from_git);
+        assert_eq!(entry.manifest.version.as_ref(), "1.0.0");
+        assert_eq!(
+            store
+                .git_extensions()
+                .map(|manifest| manifest.id.to_string())
+                .collect::<Vec<_>>(),
+            ["git-theme"]
+        );
+        assert_eq!(store.dev_extensions().count(), 0);
+        assert_eq!(store.pending_git_installs().count(), 0);
+    });
+    assert_eq!(theme_names(&theme_registry), ["Git Theme One"]);
+    assert_eq!(
+        std::fs::read_link(extensions_dir.join("installed").join("git-theme")).unwrap(),
+        checkout_dir
+    );
+    assert_eq!(dir_entries(&extensions_dir.join("git")), ["git-theme"]);
+    assert_eq!(
+        git(&checkout_dir, &["rev-parse", "--is-shallow-repository"]),
+        "true"
+    );
+
+    // A restart rebuilds the index from the extensions directory.
+    std::fs::remove_file(extensions_dir.join("index.json")).unwrap();
+    let (restarted_store, _, _advance_restarted_reload_debounce) =
+        new_store_on_real_fs(&extensions_dir, cx);
+    restarted_store
+        .read_with(cx, |store, _| store.initial_index_load.clone())
+        .await;
+    restarted_store.read_with(cx, |store, _| {
+        let entry = &store.installed_extensions()["git-theme"];
+        assert!(entry.from_git);
+        assert_eq!(entry.manifest.version.as_ref(), "1.0.0");
+    });
+    drop(restarted_store);
+
+    commit_theme_extension(&remote, "git-theme", "1.1.0", "Git Theme Two");
+    store
+        .update(cx, |store, cx| {
+            store.update_git_extension("git-theme".into(), cx)
+        })
+        .await
+        .unwrap();
+    store.read_with(cx, |store, _| {
+        let entry = &store.installed_extensions()["git-theme"];
+        assert!(entry.from_git);
+        assert_eq!(entry.manifest.version.as_ref(), "1.1.0");
+    });
+    assert_eq!(theme_names(&theme_registry), ["Git Theme Two"]);
+    assert_eq!(
+        dir_entries(&checkout_dir.join("themes")),
+        ["git-theme-two.json"]
+    );
+
+    store
+        .update(cx, |store, cx| {
+            store.uninstall_extension("git-theme".into(), cx)
+        })
+        .await
+        .unwrap();
+    store.read_with(cx, |store, _| {
+        assert!(store.installed_extensions().is_empty());
+    });
+    assert!(theme_names(&theme_registry).is_empty());
+    assert!(dir_entries(&extensions_dir.join("installed")).is_empty());
+    assert!(dir_entries(&extensions_dir.join("git")).is_empty());
+}
+
+#[gpui::test]
+async fn test_extension_from_git_follows_its_ref(cx: &mut TestAppContext) {
+    init_test(cx);
+    cx.executor().allow_parking();
+
+    let (_remote_tree, remote) = new_git_remote();
+    commit_theme_extension(&remote, "git-theme", "1.0.0", "Git Theme Release");
+    git(&remote, &["branch", "release"]);
+    commit_theme_extension(&remote, "git-theme", "2.0.0", "Git Theme Main");
+
+    let extensions_tree = TempTree::new(json!({ "installed": {}, "work": {} }));
+    let extensions_dir = extensions_tree.path().canonicalize().unwrap();
+    let (store, theme_registry, _advance_reload_debounce) =
+        new_store_on_real_fs(&extensions_dir, cx);
+
+    store
+        .update(cx, |store, cx| {
+            store.install_extension_from_git(local_git_source(&remote, Some("release")), cx)
+        })
+        .await
+        .unwrap();
+    assert_eq!(theme_names(&theme_registry), ["Git Theme Release"]);
+
+    git(&remote, &["switch", "--quiet", "release"]);
+    commit_theme_extension(&remote, "git-theme", "1.1.0", "Git Theme Release Fix");
+    git(&remote, &["switch", "--quiet", "main"]);
+    commit_theme_extension(&remote, "git-theme", "3.0.0", "Git Theme Main Next");
+
+    store
+        .update(cx, |store, cx| {
+            store.update_git_extension("git-theme".into(), cx)
+        })
+        .await
+        .unwrap();
+    store.read_with(cx, |store, _| {
+        assert_eq!(
+            store.installed_extensions()["git-theme"]
+                .manifest
+                .version
+                .as_ref(),
+            "1.1.0"
+        );
+    });
+    assert_eq!(theme_names(&theme_registry), ["Git Theme Release Fix"]);
+}
+
+#[gpui::test]
+async fn test_failed_install_from_git_leaves_nothing_behind(cx: &mut TestAppContext) {
+    init_test(cx);
+    cx.executor().allow_parking();
+
+    let (_remote_tree, remote) = new_git_remote();
+    commit_theme_extension(&remote, "../escape", "1.0.0", "Git Theme Escape");
+    let missing_remote = remote.join("missing");
+
+    let extensions_tree = TempTree::new(json!({ "installed": {}, "work": {} }));
+    let extensions_dir = extensions_tree.path().canonicalize().unwrap();
+    let (store, _, _advance_reload_debounce) = new_store_on_real_fs(&extensions_dir, cx);
+
+    let invalid_id = store
+        .update(cx, |store, cx| {
+            store.install_extension_from_git(local_git_source(&remote, None), cx)
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        invalid_id.to_string().contains("invalid id"),
+        "unexpected error: {invalid_id:#}"
+    );
+
+    let missing_ref = store
+        .update(cx, |store, cx| {
+            store.install_extension_from_git(local_git_source(&remote, Some("no-such-branch")), cx)
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        missing_ref.to_string().contains("git fetch"),
+        "unexpected error: {missing_ref:#}"
+    );
+
+    store
+        .update(cx, |store, cx| {
+            store.install_extension_from_git(local_git_source(&missing_remote, None), cx)
+        })
+        .await
+        .unwrap_err();
+
+    store.read_with(cx, |store, _| {
+        assert!(store.installed_extensions().is_empty());
+        assert_eq!(store.pending_git_installs().count(), 0);
+    });
+    assert!(dir_entries(&extensions_dir.join("git")).is_empty());
+    assert!(dir_entries(&extensions_dir.join("installed")).is_empty());
+}
+
+#[test]
+fn test_git_extension_source_accepts_only_http_urls() {
+    assert_eq!(
+        GitExtensionSource::parse("  https://github.com/owner/theme  ").unwrap(),
+        GitExtensionSource {
+            url: "https://github.com/owner/theme".into(),
+            git_ref: None,
+        }
+    );
+
+    let source = GitExtensionSource::parse("http://example.com/owner/theme.git#v1.2.0").unwrap();
+    assert_eq!(
+        source,
+        GitExtensionSource {
+            url: "http://example.com/owner/theme.git".into(),
+            git_ref: Some("v1.2.0".into()),
+        }
+    );
+
+    for rejected in [
+        "git@github.com:owner/theme.git",
+        "ssh://git@github.com/owner/theme",
+        "git://github.com/owner/theme",
+        "file:///tmp/theme",
+        "/tmp/theme",
+        "ext::sh -c touch% /tmp/pwned",
+        "https://github.com/owner/theme#",
+        "https://github.com/owner/theme#--upload-pack=touch",
+        "https://github.com/owner/theme#two words",
+        "",
+    ] {
+        assert!(
+            GitExtensionSource::parse(rejected).is_err(),
+            "{rejected:?} should be rejected"
+        );
     }
 }

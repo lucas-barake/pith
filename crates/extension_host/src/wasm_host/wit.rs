@@ -22,7 +22,7 @@ use super::{WasmState, wasm_engine};
 use anyhow::{Context as _, Result};
 use semver::Version;
 use since_v0_8_0 as latest;
-use std::{ops::RangeInclusive, path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc};
 use wasmtime::{
     Store,
     component::{Component, Linker, Resource},
@@ -47,25 +47,6 @@ pub fn new_linker(
     wasmtime_wasi::p2::add_to_linker_async(&mut linker).unwrap();
     f(&mut linker).unwrap();
     linker
-}
-
-/// Returns whether the given Wasm API version is supported by the Wasm host.
-pub fn is_supported_wasm_api_version(release_channel: ReleaseChannel, version: Version) -> bool {
-    wasm_api_version_range(release_channel).contains(&version)
-}
-
-/// Returns the Wasm API version range that is supported by the Wasm host.
-#[inline(always)]
-pub fn wasm_api_version_range(release_channel: ReleaseChannel) -> RangeInclusive<Version> {
-    // Note: The release channel can be used to stage a new version of the extension API.
-    let _ = release_channel;
-
-    let max_version = match release_channel {
-        ReleaseChannel::Dev | ReleaseChannel::Nightly => latest::MAX_VERSION,
-        ReleaseChannel::Stable | ReleaseChannel::Preview => since_v0_6_0::MAX_VERSION,
-    };
-
-    since_v0_0_1::MIN_VERSION..=max_version
 }
 
 /// Authorizes access to use unreleased versions of the Wasm API, based on the provided [`ReleaseChannel`].

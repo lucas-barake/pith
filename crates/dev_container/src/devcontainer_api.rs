@@ -55,8 +55,6 @@ pub(crate) struct DevContainerUp {
     pub(crate) remote_user: String,
     pub(crate) remote_workspace_folder: String,
     #[serde(default)]
-    pub(crate) extension_ids: Vec<String>,
-    #[serde(default)]
     pub(crate) remote_env: HashMap<String, String>,
     #[serde(default)]
     pub(crate) started_at: Option<String>,
@@ -275,7 +273,6 @@ pub async fn start_dev_container_with_config(
             container_id,
             remote_workspace_folder,
             remote_user,
-            extension_ids,
             remote_env,
             ..
         }) => {
@@ -292,7 +289,6 @@ pub async fn start_dev_container_with_config(
                 container_id,
                 use_podman: context.use_podman,
                 remote_user,
-                extension_ids,
                 remote_env: remote_env.into_iter().collect(),
             };
 

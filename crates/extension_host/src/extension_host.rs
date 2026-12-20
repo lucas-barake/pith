@@ -7,11 +7,8 @@ pub mod wasm_host;
 mod extension_store_test;
 
 use anyhow::{Context as _, Result, anyhow, bail};
-use async_compression::futures::bufread::GzipDecoder;
-use async_tar::Archive;
 use client::{Client, proto, telemetry::Telemetry};
-use cloud_api_types::{ExtensionMetadata, ExtensionProvides, GetExtensionsResponse};
-use collections::{BTreeMap, BTreeSet, FxHashSet, HashMap, HashSet, btree_map};
+use collections::{BTreeMap, FxHashSet, HashMap, HashSet, btree_map};
 pub use extension::ExtensionManifest;
 use extension::extension_builder::{CompileExtensionOptions, ExtensionBuilder};
 use extension::{
@@ -22,31 +19,26 @@ use extension::{
 use fs::{Fs, RemoveOptions, RenameOptions};
 use futures::future::{Shared, join_all};
 use futures::{
-    AsyncReadExt as _, Future, FutureExt as _, StreamExt as _,
+    Future, FutureExt as _, StreamExt as _,
     channel::{
         mpsc::{UnboundedReceiver, UnboundedSender, unbounded},
         oneshot,
     },
-    io::BufReader,
     select_biased,
 };
 use gpui::{
     App, AppContext as _, AsyncApp, Context, Entity, EntityId, EventEmitter, Global, Subscription,
     Task, TaskExt, UpdateGlobal as _, WeakEntity, actions,
 };
-use http_client::{AsyncBody, HttpClient, HttpClientWithUrl};
+use http_client::HttpClient;
 use language::{
     LanguageConfig, LanguageMatcher, LanguageName, LanguageQueries, LoadedLanguage, QueryFile,
     QueryFileContents, QueryFiles, Rope,
 };
 use project::{ContextProviderWithTasks, Project};
-use release_channel::ReleaseChannel;
 use remote::{ConnectionState, RemoteClient, RemoteClientEvent};
-use semver::Version;
 use serde::{Deserialize, Serialize};
-use settings::{SemanticTokenRules, Settings, SettingsStore};
-use std::ops::RangeInclusive;
-use std::str::FromStr;
+use settings::{SemanticTokenRules, SettingsStore};
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::{
@@ -62,10 +54,7 @@ use util::{
     PathExt, ResultExt,
     paths::{PathStyle, RemotePathBuf},
 };
-use wasm_host::{
-    WasmExtension, WasmHost,
-    wit::{is_supported_wasm_api_version, wasm_api_version_range},
-};
+use wasm_host::{WasmExtension, WasmHost};
 
 pub use extension::{
     ExtensionLibraryKind, GrammarManifestEntry, OldExtensionManifest, SchemaVersion,
@@ -125,46 +114,18 @@ static SUPPRESSED_EXTENSIONS: LazyLock<FxHashSet<&str>> = LazyLock::new(|| {
     ])
 });
 
-/// Returns the [`SchemaVersion`] range that is compatible with this version of Zed.
-pub fn schema_version_range() -> RangeInclusive<SchemaVersion> {
-    SchemaVersion::ZERO..=SchemaVersion::CURRENT
-}
-
-/// Returns whether the given extension version is compatible with this version of Zed.
-pub fn is_version_compatible(
-    release_channel: ReleaseChannel,
-    extension_version: &ExtensionMetadata,
-) -> bool {
-    let schema_version = extension_version.manifest.schema_version.unwrap_or(0);
-    if SchemaVersion::CURRENT.0 < schema_version {
-        return false;
-    }
-
-    if let Some(wasm_api_version) = extension_version
-        .manifest
-        .wasm_api_version
-        .as_ref()
-        .and_then(|wasm_api_version| Version::from_str(wasm_api_version).ok())
-        && !is_supported_wasm_api_version(release_channel, wasm_api_version)
-    {
-        return false;
-    }
-
-    true
-}
-
 pub struct ExtensionStore {
     pub proxy: Arc<ExtensionHostProxy>,
     pub builder: Arc<ExtensionBuilder>,
     pub extension_index: ExtensionIndex,
     pub fs: Arc<dyn Fs>,
-    pub http_client: Arc<HttpClientWithUrl>,
     pub telemetry: Option<Arc<Telemetry>>,
     pub reload_tx: UnboundedSender<Option<Arc<str>>>,
     pub reload_complete_senders: Vec<oneshot::Sender<()>>,
     pub installed_dir: PathBuf,
-    pub staging_dir: PathBuf,
+    git_dir: PathBuf,
     pub outstanding_operations: BTreeMap<Arc<str>, ExtensionOperation>,
+    pending_git_installs: Vec<String>,
     pub index_path: PathBuf,
     pub modified_extensions: HashSet<Arc<str>>,
     pub wasm_host: Arc<WasmHost>,
@@ -283,6 +244,9 @@ impl RemoteSyncExtensions {
 pub struct ExtensionIndexEntry {
     pub manifest: Arc<ExtensionManifest>,
     pub dev: bool,
+    /// Built from a clone made by [`ExtensionStore::install_extension_from_git`].
+    #[serde(default)]
+    pub from_git: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug, Deserialize, Serialize)]
@@ -315,6 +279,131 @@ actions!(
         ReloadExtensions
     ]
 );
+
+/// A public git repository holding an extension, optionally pinned to a
+/// branch or tag.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GitExtensionSource {
+    url: String,
+    git_ref: Option<String>,
+}
+
+impl GitExtensionSource {
+    /// Parses `<url>` or `<url>#<branch or tag>`. Only http and https URLs
+    /// are accepted.
+    pub fn parse(input: &str) -> Result<Self> {
+        let input = input.trim();
+        let (url, git_ref) = match input.split_once('#') {
+            Some((url, git_ref)) => (url, Some(git_ref)),
+            None => (input, None),
+        };
+        let unsupported =
+            || anyhow!("only http:// and https:// git URLs are supported, got {url:?}");
+        let parsed_url = Url::parse(url).map_err(|_| unsupported())?;
+        if !matches!(parsed_url.scheme(), "http" | "https") {
+            return Err(unsupported());
+        }
+        anyhow::ensure!(
+            parsed_url.host_str().is_some_and(|host| !host.is_empty()),
+            "{url:?} has no host"
+        );
+        let git_ref = git_ref
+            .map(|git_ref| {
+                anyhow::ensure!(
+                    !git_ref.is_empty()
+                        && !git_ref.starts_with('-')
+                        && !git_ref.chars().any(|c| c.is_whitespace() || c.is_control()),
+                    "{git_ref:?} is not a valid branch or tag name"
+                );
+                Ok(git_ref.to_string())
+            })
+            .transpose()?;
+        Ok(Self {
+            url: url.to_string(),
+            git_ref,
+        })
+    }
+
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+}
+
+/// The git config key, in the extension's clone, that records the branch or
+/// tag to update from.
+const GIT_REF_CONFIG_KEY: &str = "remote.origin.extensionRef";
+
+async fn clone_git_extension(directory: &Path, source: &GitExtensionSource) -> Result<()> {
+    run_git(directory, &["init", "--quiet"]).await?;
+    run_git(directory, &["remote", "add", "origin", &source.url]).await?;
+    if let Some(git_ref) = &source.git_ref {
+        run_git(directory, &["config", GIT_REF_CONFIG_KEY, git_ref]).await?;
+    }
+    checkout_latest_commit(directory, source.git_ref.as_deref()).await
+}
+
+async fn update_git_checkout(directory: &Path) -> Result<()> {
+    let output = git_command(directory, &["config", "--get", GIT_REF_CONFIG_KEY])
+        .output()
+        .await
+        .context("running git config")?;
+    // `git config --get` exits with 1 when the key is unset, i.e. the
+    // extension follows the repository's default branch.
+    let git_ref = match output.status.code() {
+        Some(0) => Some(String::from_utf8(output.stdout)?.trim().to_string()),
+        Some(1) => None,
+        _ => anyhow::bail!(
+            "reading the git ref of {directory:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ),
+    };
+    checkout_latest_commit(directory, git_ref.as_deref()).await
+}
+
+async fn checkout_latest_commit(directory: &Path, git_ref: Option<&str>) -> Result<()> {
+    run_git(
+        directory,
+        &[
+            "fetch",
+            "--quiet",
+            "--depth",
+            "1",
+            "origin",
+            git_ref.unwrap_or("HEAD"),
+        ],
+    )
+    .await?;
+    run_git(
+        directory,
+        &["checkout", "--quiet", "--force", "--detach", "FETCH_HEAD"],
+    )
+    .await
+}
+
+fn git_command(directory: &Path, args: &[&str]) -> util::command::Command {
+    let mut command = util::command::new_command("git");
+    command
+        .current_dir(directory)
+        .args(args)
+        // A private or missing repository makes git ask for credentials,
+        // which would wait forever because nothing can answer.
+        .env("GIT_TERMINAL_PROMPT", "0");
+    command
+}
+
+async fn run_git(directory: &Path, args: &[&str]) -> Result<()> {
+    let output = git_command(directory, args)
+        .output()
+        .await
+        .with_context(|| format!("running git {}", args.join(" ")))?;
+    anyhow::ensure!(
+        output.status.success(),
+        "git {} failed: {}",
+        args.join(" "),
+        String::from_utf8_lossy(&output.stderr).trim()
+    );
+    Ok(())
+}
 
 pub fn init(
     extension_host_proxy: Arc<ExtensionHostProxy>,
@@ -370,7 +459,7 @@ impl ExtensionStore {
         build_dir: Option<PathBuf>,
         extension_host_proxy: Arc<ExtensionHostProxy>,
         fs: Arc<dyn Fs>,
-        http_client: Arc<HttpClientWithUrl>,
+        http_client: Arc<dyn HttpClient>,
         builder_client: Arc<dyn HttpClient>,
         telemetry: Option<Arc<Telemetry>>,
         managed_resources: Entity<managed_resources::ManagedResourceStore>,
@@ -379,7 +468,7 @@ impl ExtensionStore {
         let work_dir = extensions_dir.join("work");
         let build_dir = build_dir.unwrap_or_else(|| extensions_dir.join("build"));
         let installed_dir = extensions_dir.join("installed");
-        let staging_dir = extensions_dir.join("staging");
+        let git_dir = extensions_dir.join("git");
         let index_path = extensions_dir.join("index.json");
 
         let (reload_tx, mut reload_rx) = unbounded();
@@ -387,15 +476,16 @@ impl ExtensionStore {
             proxy: extension_host_proxy.clone(),
             extension_index: Default::default(),
             installed_dir,
-            staging_dir,
+            git_dir,
             index_path,
             builder: Arc::new(ExtensionBuilder::new(builder_client, build_dir)),
             outstanding_operations: Default::default(),
+            pending_git_installs: Vec::new(),
             modified_extensions: Default::default(),
             reload_complete_senders: Vec::new(),
             wasm_host: WasmHost::new(
                 fs.clone(),
-                http_client.clone(),
+                http_client,
                 managed_resources,
                 extension_host_proxy,
                 work_dir,
@@ -403,7 +493,6 @@ impl ExtensionStore {
             ),
             wasm_extensions: Vec::new(),
             fs,
-            http_client,
             telemetry,
             reload_tx,
             tasks: Vec::new(),
@@ -451,22 +540,13 @@ impl ExtensionStore {
             reload_future = Some(this.reload(None, cx));
         }
 
-        let initial_index_load = cx
+        this.initial_index_load = cx
             .spawn(async move |_, _| {
                 if let Some(future) = reload_future {
                     future.await;
                 }
             })
             .shared();
-        this.initial_index_load = initial_index_load.clone();
-
-        cx.spawn(async move |this, cx| {
-            initial_index_load.await;
-            this.update(cx, |this, cx| this.auto_install_extensions(cx))
-                .ok();
-            this.update(cx, |this, cx| this.check_for_updates(cx)).ok();
-        })
-        .detach();
 
         // Perform all extension loading in a single task to ensure that we
         // never attempt to simultaneously load/unload extensions from multiple
@@ -590,7 +670,22 @@ impl ExtensionStore {
         self.extension_index
             .extensions
             .values()
-            .filter_map(|extension| extension.dev.then_some(&extension.manifest))
+            .filter_map(|extension| {
+                (extension.dev && !extension.from_git).then_some(&extension.manifest)
+            })
+    }
+
+    pub fn git_extensions(&self) -> impl Iterator<Item = &Arc<ExtensionManifest>> {
+        self.extension_index
+            .extensions
+            .values()
+            .filter_map(|extension| extension.from_git.then_some(&extension.manifest))
+    }
+
+    /// URLs of the [`install_extension_from_git`](Self::install_extension_from_git)
+    /// calls that have not finished yet.
+    pub fn pending_git_installs(&self) -> impl Iterator<Item = &str> {
+        self.pending_git_installs.iter().map(String::as_str)
     }
 
     pub fn extension_manifest_for_id(&self, extension_id: &str) -> Option<&Arc<ExtensionManifest>> {
@@ -657,385 +752,6 @@ impl ExtensionStore {
         Some((icon_theme_path, icons_root_path))
     }
 
-    pub fn fetch_extensions(
-        &self,
-        search: Option<&str>,
-        provides_filter: Option<&BTreeSet<ExtensionProvides>>,
-        cx: &mut Context<Self>,
-    ) -> Task<Result<Vec<ExtensionMetadata>>> {
-        let version = SchemaVersion::CURRENT.to_string();
-        let mut query = vec![("max_schema_version", version.as_str())];
-        if let Some(search) = search {
-            query.push(("filter", search));
-        }
-
-        let provides_filter = provides_filter.map(|provides_filter| {
-            provides_filter
-                .iter()
-                .map(|provides| provides.to_string())
-                .collect::<Vec<_>>()
-                .join(",")
-        });
-        if let Some(provides_filter) = provides_filter.as_deref() {
-            query.push(("provides", provides_filter));
-        }
-
-        self.fetch_extensions_from_api("/extensions", &query, cx)
-    }
-
-    pub fn fetch_extensions_with_update_available(
-        &mut self,
-        cx: &mut Context<Self>,
-    ) -> Task<Result<Vec<ExtensionMetadata>>> {
-        let schema_versions = schema_version_range();
-        let wasm_api_versions = wasm_api_version_range(ReleaseChannel::global(cx));
-        let extension_settings = ExtensionSettings::get_global(cx);
-        let extension_ids = self
-            .extension_index
-            .extensions
-            .iter()
-            .filter(|(id, entry)| !entry.dev && extension_settings.should_auto_update(id))
-            .map(|(id, _)| id.as_ref())
-            .collect::<Vec<_>>()
-            .join(",");
-        let task = self.fetch_extensions_from_api(
-            "/extensions/updates",
-            &[
-                ("min_schema_version", &schema_versions.start().to_string()),
-                ("max_schema_version", &schema_versions.end().to_string()),
-                (
-                    "min_wasm_api_version",
-                    &wasm_api_versions.start().to_string(),
-                ),
-                ("max_wasm_api_version", &wasm_api_versions.end().to_string()),
-                ("ids", &extension_ids),
-            ],
-            cx,
-        );
-        cx.spawn(async move |this, cx| {
-            let extensions = task.await?;
-            this.update(cx, |this, _cx| {
-                extensions
-                    .into_iter()
-                    .filter(|extension| {
-                        this.extension_index
-                            .extensions
-                            .get(&extension.id)
-                            .is_none_or(|installed_extension| {
-                                installed_extension.manifest.version != extension.manifest.version
-                            })
-                    })
-                    .collect()
-            })
-        })
-    }
-
-    pub fn fetch_extension_versions(
-        &self,
-        extension_id: &str,
-        cx: &mut Context<Self>,
-    ) -> Task<Result<Vec<ExtensionMetadata>>> {
-        self.fetch_extensions_from_api(&format!("/extensions/{extension_id}"), &[], cx)
-    }
-
-    /// Installs any extensions that should be included with Zed by default.
-    ///
-    /// This can be used to make certain functionality provided by extensions
-    /// available out-of-the-box.
-    pub fn auto_install_extensions(&mut self, cx: &mut Context<Self>) {
-        if cfg!(test) {
-            return;
-        }
-
-        let extension_settings = ExtensionSettings::get_global(cx);
-
-        let extensions_to_install = extension_settings
-            .auto_install_extensions
-            .keys()
-            .filter(|extension_id| extension_settings.should_auto_install(extension_id))
-            .filter(|extension_id| {
-                let is_already_installed = self
-                    .extension_index
-                    .extensions
-                    .contains_key(extension_id.as_ref());
-                !is_already_installed && !SUPPRESSED_EXTENSIONS.contains(extension_id.as_ref())
-            })
-            .cloned()
-            .collect::<Vec<_>>();
-
-        cx.spawn(async move |this, cx| {
-            for extension_id in extensions_to_install {
-                this.update(cx, |this, cx| {
-                    this.install_latest_extension(extension_id.clone(), cx);
-                })
-                .ok();
-            }
-        })
-        .detach();
-    }
-
-    pub fn check_for_updates(&mut self, cx: &mut Context<Self>) {
-        let task = self.fetch_extensions_with_update_available(cx);
-        cx.spawn(async move |this, cx| Self::upgrade_extensions(this, task.await?, cx).await)
-            .detach();
-    }
-
-    async fn upgrade_extensions(
-        this: WeakEntity<Self>,
-        extensions: Vec<ExtensionMetadata>,
-        cx: &mut AsyncApp,
-    ) -> Result<()> {
-        for extension in extensions {
-            let task = this.update(cx, |this, cx| {
-                if let Some(installed_extension) =
-                    this.extension_index.extensions.get(&extension.id)
-                {
-                    let installed_version =
-                        Version::from_str(&installed_extension.manifest.version).ok()?;
-                    let latest_version = Version::from_str(&extension.manifest.version).ok()?;
-
-                    if installed_version >= latest_version {
-                        return None;
-                    }
-                }
-
-                Some(this.upgrade_extension(extension.id, extension.manifest.version, cx))
-            })?;
-
-            if let Some(task) = task {
-                task.await.log_err();
-            }
-        }
-        anyhow::Ok(())
-    }
-
-    fn fetch_extensions_from_api(
-        &self,
-        path: &str,
-        query: &[(&str, &str)],
-        cx: &mut Context<ExtensionStore>,
-    ) -> Task<Result<Vec<ExtensionMetadata>>> {
-        let url = self.http_client.build_zed_api_url(path, query);
-        let http_client = self.http_client.clone();
-        cx.spawn(async move |_, _| {
-            let mut response = http_client
-                .get(url?.as_ref(), AsyncBody::empty(), true)
-                .await?;
-
-            let mut body = Vec::new();
-            response
-                .body_mut()
-                .read_to_end(&mut body)
-                .await
-                .context("error reading extensions")?;
-
-            if response.status().is_client_error() {
-                let text = String::from_utf8_lossy(body.as_slice());
-                bail!(
-                    "status error {}, response: {text:?}",
-                    response.status().as_u16()
-                );
-            }
-
-            let mut response: GetExtensionsResponse = serde_json::from_slice(&body)?;
-
-            response
-                .data
-                .retain(|extension| !SUPPRESSED_EXTENSIONS.contains(extension.id.as_ref()));
-
-            Ok(response.data)
-        })
-    }
-
-    pub fn install_extension(
-        &mut self,
-        extension_id: Arc<str>,
-        version: Arc<str>,
-        cx: &mut Context<Self>,
-    ) {
-        self.install_or_upgrade_extension(extension_id, version, ExtensionOperation::Install, cx)
-            .detach_and_log_err(cx);
-    }
-
-    fn install_or_upgrade_extension_at_endpoint(
-        &mut self,
-        extension_id: Arc<str>,
-        url: Url,
-        operation: ExtensionOperation,
-        cx: &mut Context<Self>,
-    ) -> Task<Result<()>> {
-        let extension_dir = self.installed_dir.join(extension_id.as_ref());
-        let staging_dir = self.staging_dir.clone();
-        let http_client = self.http_client.clone();
-        let fs = self.fs.clone();
-
-        match self.outstanding_operations.entry(extension_id.clone()) {
-            btree_map::Entry::Occupied(_) => return Task::ready(Ok(())),
-            btree_map::Entry::Vacant(e) => e.insert(operation),
-        };
-        cx.notify();
-
-        cx.spawn(async move |this, cx| {
-            let _finish = cx.on_drop(&this, {
-                let extension_id = extension_id.clone();
-                move |this, cx| {
-                    this.outstanding_operations.remove(extension_id.as_ref());
-                    cx.notify();
-                }
-            });
-
-            cx.background_spawn(async move {
-                let mut response = http_client
-                    .get(url.as_ref(), Default::default(), true)
-                    .await
-                    .context("downloading extension")?;
-
-                let content_length = response
-                    .headers()
-                    .get(http_client::http::header::CONTENT_LENGTH)
-                    .and_then(|value| value.to_str().ok()?.parse::<usize>().ok());
-
-                let mut body = BufReader::new(response.body_mut());
-                let mut tar_gz_bytes = Vec::new();
-                body.read_to_end(&mut tar_gz_bytes).await?;
-
-                if let Some(content_length) = content_length {
-                    let actual_len = tar_gz_bytes.len();
-                    if content_length != actual_len {
-                        bail!(
-                            "downloaded extension size {actual_len} \
-                        does not match content length {content_length}"
-                        );
-                    }
-                }
-
-                let decompressed_bytes = GzipDecoder::new(BufReader::new(tar_gz_bytes.as_slice()));
-                let archive = Archive::new(decompressed_bytes);
-
-                let remove_dir = || {
-                    fs.remove_dir(
-                        &extension_dir,
-                        RemoveOptions {
-                            recursive: true,
-                            ignore_if_not_exists: true,
-                        },
-                    )
-                };
-
-                let temp_dir = fs
-                    .create_dir(&staging_dir)
-                    .await
-                    .and_then(|()| tempfile::tempdir_in(&staging_dir).map_err(Into::into));
-
-                match temp_dir {
-                    Ok(temp_dir) => {
-                        archive.unpack(temp_dir.path()).await?;
-                        remove_dir().await?;
-                        fs.rename(
-                            temp_dir.path(),
-                            &extension_dir,
-                            RenameOptions {
-                                overwrite: true,
-                                ignore_if_exists: true,
-                                create_parents: true,
-                            },
-                        )
-                        .await
-                    }
-                    Err(_) => {
-                        remove_dir().await?;
-                        archive.unpack(extension_dir).await.map_err(Into::into)
-                    }
-                }
-            })
-            .await?;
-
-            this.update(cx, |this, cx| this.reload(Some(extension_id.clone()), cx))?
-                .await;
-
-            if let ExtensionOperation::Install = operation {
-                this.update(cx, |this, cx| {
-                    cx.emit(Event::ExtensionInstalled(extension_id.clone()));
-                    if let Some(events) = ExtensionEvents::try_global(cx)
-                        && let Some(manifest) = this.extension_manifest_for_id(&extension_id)
-                    {
-                        events.update(cx, |this, cx| {
-                            this.emit(extension::Event::ExtensionInstalled(manifest.clone()), cx)
-                        });
-                    }
-                })
-                .ok();
-            }
-
-            anyhow::Ok(())
-        })
-    }
-
-    pub fn install_latest_extension(&mut self, extension_id: Arc<str>, cx: &mut Context<Self>) {
-        log::info!("installing extension {extension_id} latest version");
-
-        let schema_versions = schema_version_range();
-        let wasm_api_versions = wasm_api_version_range(ReleaseChannel::global(cx));
-
-        let Some(url) = self
-            .http_client
-            .build_zed_api_url(
-                &format!("/extensions/{extension_id}/download"),
-                &[
-                    ("min_schema_version", &schema_versions.start().to_string()),
-                    ("max_schema_version", &schema_versions.end().to_string()),
-                    (
-                        "min_wasm_api_version",
-                        &wasm_api_versions.start().to_string(),
-                    ),
-                    ("max_wasm_api_version", &wasm_api_versions.end().to_string()),
-                ],
-            )
-            .log_err()
-        else {
-            return;
-        };
-
-        self.install_or_upgrade_extension_at_endpoint(
-            extension_id,
-            url,
-            ExtensionOperation::Install,
-            cx,
-        )
-        .detach_and_log_err(cx);
-    }
-
-    pub fn upgrade_extension(
-        &mut self,
-        extension_id: Arc<str>,
-        version: Arc<str>,
-        cx: &mut Context<Self>,
-    ) -> Task<Result<()>> {
-        self.install_or_upgrade_extension(extension_id, version, ExtensionOperation::Upgrade, cx)
-    }
-
-    fn install_or_upgrade_extension(
-        &mut self,
-        extension_id: Arc<str>,
-        version: Arc<str>,
-        operation: ExtensionOperation,
-        cx: &mut Context<Self>,
-    ) -> Task<Result<()>> {
-        log::info!("installing extension {extension_id} {version}");
-        let Some(url) = self
-            .http_client
-            .build_zed_api_url(
-                &format!("/extensions/{extension_id}/{version}/download"),
-                &[],
-            )
-            .log_err()
-        else {
-            return Task::ready(Ok(()));
-        };
-
-        self.install_or_upgrade_extension_at_endpoint(extension_id, url, operation, cx)
-    }
-
     pub fn uninstall_extension(
         &mut self,
         extension_id: Arc<str>,
@@ -1043,6 +759,12 @@ impl ExtensionStore {
     ) -> Task<Result<()>> {
         let extension_dir = self.installed_dir.join(extension_id.as_ref());
         let work_dir = self.wasm_host.work_dir.join(extension_id.as_ref());
+        let git_checkout_dir = self
+            .extension_index
+            .extensions
+            .get(&extension_id)
+            .is_some_and(|entry| entry.from_git)
+            .then(|| self.git_dir.join(extension_id.as_ref()));
         let fs = self.fs.clone();
 
         let extension_manifest = self.extension_manifest_for_id(&extension_id).cloned();
@@ -1074,6 +796,18 @@ impl ExtensionStore {
             extension_store
                 .update(cx, |extension_store, cx| extension_store.reload(None, cx))?
                 .await;
+
+            if let Some(git_checkout_dir) = git_checkout_dir {
+                fs.remove_dir(
+                    &git_checkout_dir,
+                    RemoveOptions {
+                        recursive: true,
+                        ignore_if_not_exists: true,
+                    },
+                )
+                .await
+                .with_context(|| format!("Removing git checkout {git_checkout_dir:?}"))?;
+            }
 
             // There's a race between wasm extension fully stopping and the directory removal.
             // On Windows, it's impossible to remove a directory that has a process running in it.
@@ -1134,7 +868,7 @@ impl ExtensionStore {
                     this.extension_index
                         .extensions
                         .get(extension_id.as_ref())
-                        .is_some_and(|index_entry| !index_entry.dev)
+                        .is_some_and(|index_entry| !index_entry.dev || index_entry.from_git)
                         .then(|| this.uninstall_extension(extension_id.clone(), cx))
                 })
                 .ok()
@@ -1217,21 +951,166 @@ impl ExtensionStore {
     }
 
     pub fn rebuild_dev_extension(&mut self, extension_id: Arc<str>, cx: &mut Context<Self>) {
+        self.rebuild_extension(extension_id, None, cx)
+            .detach_and_log_err(cx)
+    }
+
+    /// Installs an extension from a clone of a public git repository, building
+    /// it the same way as a dev extension.
+    ///
+    /// The clone lives in the extensions directory, so the extension stays
+    /// installed across restarts and can be updated with
+    /// [`update_git_extension`](Self::update_git_extension).
+    pub fn install_extension_from_git(
+        &mut self,
+        source: GitExtensionSource,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<Arc<str>>> {
+        let fs = self.fs.clone();
+        let git_dir = self.git_dir.clone();
+        let url = source.url.clone();
+        self.pending_git_installs.push(url.clone());
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let _finish = cx.on_drop(&this, move |this, cx| {
+                if let Some(ix) = this.pending_git_installs.iter().position(|u| *u == url) {
+                    this.pending_git_installs.remove(ix);
+                }
+                cx.notify();
+            });
+
+            let (clone_dir, manifest) = cx
+                .background_spawn({
+                    let fs = fs.clone();
+                    let git_dir = git_dir.clone();
+                    async move {
+                        fs.create_dir(&git_dir).await?;
+                        let clone_dir = tempfile::Builder::new()
+                            .prefix(".clone-")
+                            .tempdir_in(&git_dir)?;
+                        clone_git_extension(clone_dir.path(), &source).await?;
+                        let manifest = ExtensionManifest::load(fs, clone_dir.path()).await?;
+                        anyhow::Ok((clone_dir, manifest))
+                    }
+                })
+                .await?;
+
+            let extension_id = manifest.id.clone();
+            anyhow::ensure!(
+                !extension_id.is_empty()
+                    && extension_id
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'),
+                "the repository's extension.toml has an invalid id {extension_id:?}"
+            );
+            anyhow::ensure!(
+                !SUPPRESSED_EXTENSIONS.contains(extension_id.as_ref()),
+                "the {extension_id} extension is built into the editor and cannot be installed"
+            );
+
+            let previous_git_install = this.update(cx, |this, cx| {
+                this.extension_index
+                    .extensions
+                    .get(&extension_id)
+                    .is_some_and(|entry| entry.from_git)
+                    .then(|| this.uninstall_extension(extension_id.clone(), cx))
+            })?;
+            if let Some(uninstall) = previous_git_install {
+                uninstall.await?;
+            }
+
+            let checkout_dir = git_dir.join(extension_id.as_ref());
+            let remove_checkout = || {
+                fs.remove_dir(
+                    &checkout_dir,
+                    RemoveOptions {
+                        recursive: true,
+                        ignore_if_not_exists: true,
+                    },
+                )
+            };
+            remove_checkout().await?;
+            fs.rename(
+                &clone_dir.keep(),
+                &checkout_dir,
+                RenameOptions {
+                    overwrite: false,
+                    ignore_if_exists: false,
+                    create_parents: false,
+                },
+            )
+            .await?;
+
+            let install = this.update(cx, |this, cx| {
+                this.install_dev_extension(checkout_dir.clone(), cx)
+            })?;
+            if let Err(error) = install.await {
+                remove_checkout().await.log_err();
+                return Err(error);
+            }
+
+            Ok(extension_id)
+        })
+    }
+
+    /// Pulls the latest commit of the branch or tag an extension was installed
+    /// from with [`install_extension_from_git`](Self::install_extension_from_git),
+    /// then rebuilds it.
+    pub fn update_git_extension(
+        &mut self,
+        extension_id: Arc<str>,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
+        let is_git_extension = self
+            .extension_index
+            .extensions
+            .get(&extension_id)
+            .is_some_and(|entry| entry.from_git);
+        if !is_git_extension {
+            return Task::ready(Err(anyhow!(
+                "extension {extension_id} was not installed from a git repository"
+            )));
+        }
+        let checkout_dir = self.git_dir.join(extension_id.as_ref());
+        self.rebuild_extension(extension_id, Some(checkout_dir), cx)
+    }
+
+    /// Compiles a dev or git extension again and reloads it. When given the
+    /// extension's git checkout, it is updated first.
+    fn rebuild_extension(
+        &mut self,
+        extension_id: Arc<str>,
+        git_checkout_to_update: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) -> Task<Result<()>> {
         let path = self.installed_dir.join(extension_id.as_ref());
         let builder = self.builder.clone();
         let fs = self.fs.clone();
 
         match self.outstanding_operations.entry(extension_id.clone()) {
-            btree_map::Entry::Occupied(_) => return,
+            btree_map::Entry::Occupied(_) => return Task::ready(Ok(())),
             btree_map::Entry::Vacant(e) => e.insert(ExtensionOperation::Upgrade),
         };
 
         cx.notify();
-        let compile = cx.background_spawn(async move {
-            let mut manifest = ExtensionManifest::load(fs.clone(), &path).await?;
-            builder
-                .compile_extension(&path, &mut manifest, CompileExtensionOptions::dev(), fs)
-                .await
+        let compile = cx.background_spawn({
+            let extension_id = extension_id.clone();
+            async move {
+                if let Some(checkout_dir) = git_checkout_to_update {
+                    update_git_checkout(&checkout_dir).await?;
+                }
+                let mut manifest = ExtensionManifest::load(fs.clone(), &path).await?;
+                anyhow::ensure!(
+                    manifest.id == extension_id,
+                    "{path:?} now provides the extension {:?} instead of {extension_id:?}; \
+                    uninstall {extension_id:?} and install it again",
+                    manifest.id
+                );
+                builder
+                    .compile_extension(&path, &mut manifest, CompileExtensionOptions::dev(), fs)
+                    .await
+            }
         });
 
         cx.spawn(async move |this, cx| {
@@ -1249,7 +1128,6 @@ impl ExtensionStore {
 
             result
         })
-        .detach_and_log_err(cx)
     }
 
     /// Updates the set of installed extensions.
@@ -1754,6 +1632,7 @@ impl ExtensionStore {
         let fs = self.fs.clone();
         let work_dir = self.wasm_host.work_dir.clone();
         let extensions_dir = self.installed_dir.clone();
+        let git_dir = self.git_dir.clone();
         let index_path = self.index_path.clone();
         let proxy = self.proxy.clone();
         cx.background_spawn(async move {
@@ -1780,6 +1659,7 @@ impl ExtensionStore {
                     Self::add_extension_to_index(
                         fs.clone(),
                         extension_dir,
+                        &git_dir,
                         &mut index,
                         proxy.clone(),
                     )
@@ -1803,6 +1683,7 @@ impl ExtensionStore {
     async fn add_extension_to_index(
         fs: Arc<dyn Fs>,
         extension_dir: PathBuf,
+        git_dir: &Path,
         index: &mut ExtensionIndex,
         proxy: Arc<ExtensionHostProxy>,
     ) -> Result<()> {
@@ -1816,6 +1697,11 @@ impl ExtensionStore {
             .await?
             .with_context(|| format!("missing extension directory {extension_dir:?}"))?
             .is_symlink;
+        let from_git = is_dev
+            && fs
+                .read_link(&extension_dir)
+                .await
+                .is_ok_and(|target| target.starts_with(git_dir));
 
         let language_dir = extension_dir.join("languages");
         if let Ok(mut language_paths) = fs.read_dir(&language_dir).await {
@@ -1943,6 +1829,7 @@ impl ExtensionStore {
             extension_id.clone(),
             ExtensionIndexEntry {
                 dev: is_dev,
+                from_git,
                 manifest: Arc::new(extension_manifest),
             },
         );
