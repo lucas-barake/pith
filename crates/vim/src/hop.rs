@@ -609,7 +609,7 @@ mod tests {
         assert_eq!(hop_ui(&mut cx), (4, 1));
 
         cx.simulate_keystrokes("d");
-        let mut expected = words.clone();
+        let mut expected = words;
         expected[28] = format!("ˇ{}", expected[28]);
         cx.assert_state(&expected.join(" "), Mode::Normal);
     }
