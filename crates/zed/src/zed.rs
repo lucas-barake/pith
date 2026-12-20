@@ -5726,6 +5726,42 @@ mod tests {
         assert!(errors.is_empty(), "{}", errors.join("\n\n"));
     }
 
+    #[test]
+    fn test_bundled_icon_themes_load_with_embedded_icons() {
+        let registry = ThemeRegistry::new(Box::new(Assets));
+        theme_settings::load_bundled_icon_themes(&registry);
+
+        let names = registry
+            .list_icon_themes()
+            .into_iter()
+            .map(|meta| meta.name.to_string())
+            .collect::<Vec<_>>();
+        for name in [
+            "Base Charmed Icons",
+            "Light Charmed Icons",
+            "Soft Charmed Icons",
+            "Warm Charmed Icons",
+        ] {
+            assert!(names.iter().any(|n| n == name), "{name} missing from {names:?}");
+
+            let theme = registry.get_icon_theme(name).unwrap();
+            assert_eq!(theme.file_suffixes.get("rs").map(String::as_str), Some("rust"));
+            let paths = theme
+                .file_icons
+                .values()
+                .map(|icon| icon.path.clone())
+                .chain(theme.directory_icons.collapsed.clone())
+                .chain(theme.directory_icons.expanded.clone());
+            for path in paths {
+                assert!(path.starts_with("icons/charmed/"), "{name}: {path}");
+                assert!(
+                    Assets.load(&path).unwrap().is_some(),
+                    "{name}: {path} is not embedded"
+                );
+            }
+        }
+    }
+
     #[gpui::test]
     async fn test_base_keymap(cx: &mut gpui::TestAppContext) {
         let executor = cx.executor();

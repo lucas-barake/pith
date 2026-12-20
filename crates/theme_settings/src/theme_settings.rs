@@ -8,6 +8,7 @@
 mod schema;
 mod settings;
 
+use std::path::Path;
 use std::sync::Arc;
 
 use ::settings::{IntoGpui, Settings, SettingsStore};
@@ -77,6 +78,7 @@ pub fn init(themes_to_load: LoadThemes, cx: &mut App) {
     if load_user_themes {
         let registry = ThemeRegistry::global(cx);
         load_bundled_themes(&registry);
+        load_bundled_icon_themes(&registry);
     }
 
     let theme = configured_theme(cx);
@@ -237,6 +239,27 @@ pub fn load_bundled_themes(registry: &ThemeRegistry) {
 
         let refined = refine_theme_family(theme_family);
         registry.insert_theme_families([refined]);
+    }
+}
+
+/// Loads the icon themes bundled with the binary into the registry. Their icon
+/// paths start with `icons/`, so they resolve to embedded assets.
+pub fn load_bundled_icon_themes(registry: &ThemeRegistry) {
+    let icon_theme_paths = registry
+        .assets()
+        .list("icon_themes/")
+        .expect("failed to list icon theme assets")
+        .into_iter()
+        .filter(|path| path.ends_with(".json"));
+
+    for path in icon_theme_paths {
+        let Some(contents) = registry.assets().load(&path).log_err().flatten() else {
+            continue;
+        };
+        registry
+            .load_icon_theme(Path::new(path.as_ref()), Path::new(""), contents.into_owned())
+            .with_context(|| format!("failed to load icon theme at path \"{path}\""))
+            .log_err();
     }
 }
 
