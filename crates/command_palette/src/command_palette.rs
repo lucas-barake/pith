@@ -779,13 +779,10 @@ impl PickerDelegate for CommandPaletteDelegate {
                         .py_px()
                         .justify_between()
                         .gap_2()
-                        .child(
-                            HighlightedLabel::new(
-                                command.name.clone(),
-                                matching_command.positions.clone(),
-                            )
-                            .truncate(),
-                        )
+                        .child(render_command_name(
+                            &command.name,
+                            &matching_command.positions,
+                        ))
                         .child(
                             h_flex()
                                 .flex_shrink_0()
@@ -840,11 +837,11 @@ impl PickerDelegate for CommandPaletteDelegate {
         Some(
             h_flex()
                 .w_full()
-                .p_1p5()
+                .px_1p5()
+                .pt_1()
+                .pb_1p5()
                 .gap_1()
                 .justify_end()
-                .border_t_1()
-                .border_color(cx.theme().colors().border_variant)
                 .child(keybinding_buttons)
                 .child(
                     Button::new("run-action", "Run")
@@ -859,6 +856,45 @@ impl PickerDelegate for CommandPaletteDelegate {
                 .into_any(),
         )
     }
+}
+
+/// Leads each row with what the command does and sets its namespace after it
+/// in a quieter tone, so a column of commands reads by verb rather than by crate.
+fn render_command_name(name: &str, positions: &[usize]) -> AnyElement {
+    let Some(separator) = name.find(": ") else {
+        return HighlightedLabel::new(name.to_string(), positions.to_vec())
+            .truncate()
+            .into_any_element();
+    };
+    let action_start = separator + 2;
+    let mut action = name[action_start..].to_string();
+    if let Some(first) = action.get(..1)
+        && first.is_ascii()
+    {
+        action.replace_range(..1, &first.to_ascii_uppercase());
+    }
+    let action_positions = positions
+        .iter()
+        .filter(|&&position| position >= action_start)
+        .map(|position| position - action_start)
+        .collect();
+    let namespace_positions = positions
+        .iter()
+        .copied()
+        .filter(|&position| position < separator)
+        .collect();
+
+    h_flex()
+        .min_w_0()
+        .gap_2()
+        .child(HighlightedLabel::new(action, action_positions).truncate())
+        .child(
+            HighlightedLabel::new(name[..separator].to_string(), namespace_positions)
+                .color(Color::Muted)
+                .size(LabelSize::Small)
+                .truncate(),
+        )
+        .into_any_element()
 }
 
 pub fn humanize_action_name(name: &str) -> String {
