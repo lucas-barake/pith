@@ -284,6 +284,15 @@ impl Render for TitleBar {
             )
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
 
+        let title_bar_tabs = self
+            .workspace
+            .upgrade()
+            .and_then(|workspace| workspace.read(cx).pane_with_tabs_in_title_bar(cx))
+            .and_then(|pane| {
+                pane.update(cx, |pane, cx| pane.render_tab_bar_in_title_bar(window, cx))
+            });
+        let capsule_centered = title_bar_tabs.is_none();
+
         let project_capsule = render_project_items.then(|| {
             let project_name = title_bar_settings.show_project_items.then(|| {
                 self.render_project_name(project_name, window, cx)
@@ -296,8 +305,21 @@ impl Render for TitleBar {
                         self.render_worktree_and_branch(repository, linked_worktree_name, cx)
                     });
             let show_divider = project_name.is_some() && worktree_and_branch.is_some();
-            self.render_project_capsule(project_name, show_divider, worktree_and_branch, window, cx)
+            self.render_project_capsule(
+                project_name,
+                show_divider,
+                worktree_and_branch,
+                capsule_centered,
+                window,
+                cx,
+            )
         });
+
+        let (centered_capsule, inline_capsule) = if capsule_centered {
+            (project_capsule, None)
+        } else {
+            (None, project_capsule)
+        };
 
         let right_items = h_flex()
             .pr_1()
@@ -314,11 +336,25 @@ impl Render for TitleBar {
                 .w_full()
                 .h_full()
                 .justify_between()
-                .children(project_capsule)
+                .children(centered_capsule)
                 .child(left_items)
+                .when_some(title_bar_tabs, |this, tabs| {
+                    // Tabs take mouse presses for themselves (dragging a tab must
+                    // not move the window); the gap after them stays draggable.
+                    this.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .mr_6()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(tabs),
+                    )
+                })
                 .when(title_bar_settings.show_onboarding_banner, |this| {
                     this.children(self.banner.clone())
                 })
+                .children(inline_capsule)
                 .child(right_items)
                 .into_any_element(),
         );
@@ -608,6 +644,7 @@ impl TitleBar {
         project_name: Option<AnyElement>,
         show_divider: bool,
         worktree_and_branch: Option<AnyElement>,
+        centered: bool,
         window: &Window,
         cx: &App,
     ) -> AnyElement {
@@ -621,6 +658,29 @@ impl TitleBar {
             px(0.)
         };
 
+        let capsule = h_flex()
+            .id("title-bar-project-capsule")
+            .flex_none()
+            .h_6()
+            .min_w(rems(14.))
+            .px_1()
+            .gap_1()
+            .justify_center()
+            .rounded_lg()
+            .bg(colors.element_background)
+            .border_1()
+            .border_color(colors.border_variant.opacity(0.6))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .children(project_name)
+            .when(show_divider, |this| {
+                this.child(div().w_px().h_3().bg(colors.border_variant))
+            })
+            .children(worktree_and_branch);
+
+        if !centered {
+            return capsule.into_any_element();
+        }
+
         h_flex()
             .absolute()
             .top_0()
@@ -628,25 +688,7 @@ impl TitleBar {
             .left(-traffic_light_offset)
             .right_0()
             .justify_center()
-            .child(
-                h_flex()
-                    .id("title-bar-project-capsule")
-                    .h_6()
-                    .min_w(rems(18.))
-                    .px_1()
-                    .gap_1()
-                    .justify_center()
-                    .rounded_lg()
-                    .bg(colors.element_background)
-                    .border_1()
-                    .border_color(colors.border_variant.opacity(0.6))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .children(project_name)
-                    .when(show_divider, |this| {
-                        this.child(div().w_px().h_3().bg(colors.border_variant))
-                    })
-                    .children(worktree_and_branch),
-            )
+            .child(capsule)
             .into_any_element()
     }
 

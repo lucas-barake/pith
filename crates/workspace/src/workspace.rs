@@ -1824,6 +1824,21 @@ pub enum OpenMode {
     Activate,
 }
 
+fn hide_tab_bar_when_in_title_bar(
+    workspace: WeakEntity<Workspace>,
+) -> impl Fn(&Window, &mut Context<Pane>) -> bool + 'static {
+    move |_, cx| {
+        let pane_id = cx.entity_id();
+        TabBarSettings::get_global(cx).show
+            && !workspace.upgrade().is_some_and(|workspace| {
+                workspace
+                    .read(cx)
+                    .pane_with_tabs_in_title_bar(cx)
+                    .is_some_and(|pane| pane.entity_id() == pane_id)
+            })
+    }
+}
+
 impl Workspace {
     pub fn new(
         workspace_id: Option<WorkspaceId>,
@@ -2048,6 +2063,8 @@ impl Workspace {
                 cx,
             );
             center_pane.set_can_split(Some(Arc::new(|_, _, _, _| true)));
+            center_pane
+                .set_should_display_tab_bar(hide_tab_bar_when_in_title_bar(weak_handle.clone()));
             center_pane.set_should_display_welcome_page(true);
             center_pane
         });
@@ -3728,6 +3745,22 @@ impl Workspace {
         self.titlebar_item.clone()
     }
 
+    /// The center pane whose tabs the title bar draws: the only center pane,
+    /// while a title bar is shown, tabs are enabled and nothing is zoomed.
+    /// With splits or a zoomed view each pane keeps its own tab bar.
+    pub fn pane_with_tabs_in_title_bar(&self, cx: &App) -> Option<Entity<Pane>> {
+        if self.titlebar_item.is_none()
+            || self.zoomed.is_some()
+            || !TabBarSettings::get_global(cx).show
+        {
+            return None;
+        }
+        match self.center.panes().as_slice() {
+            [pane] => Some((*pane).clone()),
+            _ => None,
+        }
+    }
+
     /// Call the given callback with a workspace whose project is local or remote via WSL (allowing host access).
     ///
     /// If the given workspace has a local project, then it will be passed
@@ -5177,6 +5210,7 @@ impl Workspace {
                 cx,
             );
             pane.set_can_split(Some(Arc::new(|_, _, _, _| true)));
+            pane.set_should_display_tab_bar(hide_tab_bar_when_in_title_bar(self.weak_handle()));
             pane
         });
         cx.subscribe_in(&pane, window, Self::handle_pane_event)
