@@ -548,16 +548,21 @@ impl ExtensionsPage {
 
         h_flex()
             .key_context(key_context)
-            .h_8()
+            .h_9()
             .min_w(rems_from_px(384_f32))
             .flex_1()
-            .pl_1p5()
+            .pl_2p5()
             .pr_2()
             .gap_2()
+            .rounded_lg()
+            .bg(cx.theme().colors().element_background)
             .border_1()
-            .border_color(cx.theme().colors().border)
-            .rounded_md()
-            .child(Icon::new(IconName::MagnifyingGlass).color(Color::Muted))
+            .border_color(cx.theme().colors().border_variant.opacity(0.5))
+            .child(
+                Icon::new(IconName::MagnifyingGlass)
+                    .size(IconSize::Small)
+                    .color(Color::Muted),
+            )
             .child(
                 div()
                     .flex_1()
@@ -618,7 +623,7 @@ impl ExtensionsPage {
             .size_full()
             .items_center()
             .justify_center()
-            .child(Label::new(message))
+            .child(Label::new(message).color(Color::Muted))
     }
 
     fn render_pending_git_installs(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -965,21 +970,29 @@ impl PickerDelegate for DevExtensionRebuildPickerDelegate {
 
 impl Render for ExtensionsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
+        let page = v_flex()
             .size_full()
-            .bg(cx.theme().colors().editor_background)
+            .max_w(rems(64.))
             .child(
                 v_flex()
-                    .gap_4()
-                    .pt_4()
-                    .px_4()
-                    .bg(cx.theme().colors().editor_background)
+                    .gap_5()
+                    .pt_10()
+                    .px_6()
                     .child(
                         h_flex()
                             .w_full()
                             .gap_1p5()
                             .justify_between()
-                            .child(Headline::new("Extensions").size(HeadlineSize::Large))
+                            .child(
+                                v_flex()
+                                    .gap_1()
+                                    .child(Headline::new("Extensions").size(HeadlineSize::Large))
+                                    .child(
+                                        Label::new("Installed from git URLs and local folders")
+                                            .size(LabelSize::Small)
+                                            .color(Color::Muted),
+                                    ),
+                            )
                             .child(
                                 h_flex()
                                     .gap_1p5()
@@ -988,8 +1001,13 @@ impl Render for ExtensionsPage {
                                             "install-extension-from-git-url",
                                             "Install Extension from Git URL",
                                         )
-                                        .style(ButtonStyle::Outlined)
+                                        .style(ButtonStyle::Filled)
                                         .size(ButtonSize::Medium)
+                                        .start_icon(
+                                            Icon::new(IconName::Plus)
+                                                .size(IconSize::Small)
+                                                .color(Color::Muted),
+                                        )
                                         .on_click(
                                             |_event, window, cx| {
                                                 window.dispatch_action(
@@ -1004,8 +1022,13 @@ impl Render for ExtensionsPage {
                                             "install-dev-extension",
                                             "Install Dev Extension",
                                         )
-                                        .style(ButtonStyle::Outlined)
+                                        .style(ButtonStyle::Subtle)
                                         .size(ButtonSize::Medium)
+                                        .start_icon(
+                                            Icon::new(IconName::Folder)
+                                                .size(IconSize::Small)
+                                                .color(Color::Muted),
+                                        )
                                         .on_click(
                                             |_event, window, cx| {
                                                 window.dispatch_action(
@@ -1022,11 +1045,10 @@ impl Render for ExtensionsPage {
             .child(
                 h_flex()
                     .id("filter-row")
-                    .gap_2()
-                    .py_2p5()
-                    .px_4()
-                    .border_b_1()
-                    .border_color(cx.theme().colors().border_variant)
+                    .gap_1()
+                    .pt_3()
+                    .pb_2()
+                    .px_6()
                     .overflow_x_scroll()
                     .child(
                         Button::new("filter-all-categories", "All")
@@ -1071,7 +1093,7 @@ impl Render for ExtensionsPage {
                     ),
             )
             .child(self.render_pending_git_installs(cx))
-            .child(v_flex().px_4().size_full().overflow_y_hidden().map(|this| {
+            .child(v_flex().px_6().size_full().overflow_y_hidden().map(|this| {
                 let count = self.displayed_extensions.len();
 
                 if count == 0 {
@@ -1087,7 +1109,13 @@ impl Render for ExtensionsPage {
                     .vertical_scrollbar_for(scroll_handle, window, cx)
                     .into_any_element()
                 }
-            }))
+            }));
+
+        h_flex()
+            .size_full()
+            .justify_center()
+            .bg(cx.theme().colors().editor_background)
+            .child(page)
     }
 }
 
