@@ -116,7 +116,10 @@ impl RenderOnce for CopyButton {
             }
         };
 
+        // Copy buttons sit inside lines of text, so they hug their glyph
+        // instead of taking a full button square.
         let button = IconButton::new(id, icon)
+            .size(ButtonSize::None)
             .icon_color(Color::Custom(icon_color))
             .icon_size(self.icon_size)
             .when_some(self.theme.as_deref(), |this, theme| {
