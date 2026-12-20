@@ -1,3 +1,13 @@
+# Zed Lite
+
+A simplified fork of [Zed](https://github.com/zed-industries/zed) (based on v1.33.0): no AI, no collaboration or calls, no auto-update, vim mode on by default, git and every editor feature kept.
+
+The project panel is replaced by an oil.nvim-style explorer that floats on the right of the editor. Press `-` in vim normal mode to open it at the active file's directory. It is a vim buffer: `enter` opens, `-` goes to the parent, `_` to the project root, `g.` toggles hidden files, `ctrl-s`/`ctrl-h` open in a split, `q`/`escape` close. Edit lines to rename, add lines to create (trailing `/` for directories), delete lines to delete (to the Trash), `dd` in one directory and `p` in another to move, `yy`/`p` across directories to copy; `:w` applies the changes.
+
+Install: `script/install-zed-lite` builds the release app and installs `/Applications/Zed Lite.app`. Config lives in `~/.config/zedlite` (seeded from `~/.config/zed` on first install).
+
+---
+
 # Zed
 
 [![Zed](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/zed-industries/zed/main/assets/badge/v0.json)](https://zed.dev)

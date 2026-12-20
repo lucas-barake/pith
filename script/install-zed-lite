@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# Builds Zed Lite in release mode, assembles "Zed Lite.app", and installs it into /Applications.
+# The app uses the system git (no bundled git), so it is built without ZED_BUNDLE.
+
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+if [[ -d /opt/homebrew/opt/rustup/bin ]]; then
+    export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
+fi
+
+export SDKROOT="${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}"
+export MACOSX_DEPLOYMENT_TARGET=12.0
+export ZED_RELEASE_CHANNEL=stable
+
+app_name="Zed Lite"
+bundle_id="dev.zedlite.ZedLite"
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/zed/Cargo.toml | head -1)
+install_path="/Applications/${app_name}.app"
+
+echo "Building zedlite and cli (release)"
+cargo rustc --release --package zed --bin zedlite -- -C 'link-arg=-Wl,-unexported_symbol,__R*'
+cargo build --release --package cli
+
+build_dir=$(mktemp -d)
+trap 'rm -rf "$build_dir"' EXIT
+app="${build_dir}/${app_name}.app"
+mkdir -p "${app}/Contents/MacOS" "${app}/Contents/Resources"
+
+cp target/release/zedlite "${app}/Contents/MacOS/zedlite"
+cp target/release/cli "${app}/Contents/MacOS/cli"
+strip -x "${app}/Contents/MacOS/zedlite" "${app}/Contents/MacOS/cli"
+
+echo "Creating icons"
+iconset="${build_dir}/AppIcon.iconset"
+mkdir -p "$iconset"
+source_icon=crates/zed/resources/app-icon-preview@2x.png
+for size in 16 32 128 256 512; do
+    sips -z $size $size "$source_icon" --out "${iconset}/icon_${size}x${size}.png" >/dev/null
+    double=$((size * 2))
+    sips -z $double $double "$source_icon" --out "${iconset}/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$iconset" -o "${app}/Contents/Resources/AppIcon.icns"
+cp crates/zed/resources/Document.icns "${app}/Contents/Resources/Document.icns"
+
+{
+    cat <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+<key>CFBundleDevelopmentRegion</key>
+<string>English</string>
+<key>CFBundleDisplayName</key>
+<string>${app_name}</string>
+<key>CFBundleExecutable</key>
+<string>zedlite</string>
+<key>CFBundleIconFile</key>
+<string>AppIcon</string>
+<key>CFBundleIdentifier</key>
+<string>${bundle_id}</string>
+<key>CFBundleInfoDictionaryVersion</key>
+<string>6.0</string>
+<key>CFBundleName</key>
+<string>${app_name}</string>
+<key>CFBundlePackageType</key>
+<string>APPL</string>
+<key>CFBundleShortVersionString</key>
+<string>${version}</string>
+<key>CFBundleVersion</key>
+<string>${version}</string>
+<key>LSApplicationCategoryType</key>
+<string>public.app-category.developer-tools</string>
+<key>LSMinimumSystemVersion</key>
+<string>12.0</string>
+<key>NSHighResolutionCapable</key>
+<true/>
+<key>CFBundleURLTypes</key>
+<array>
+    <dict>
+        <key>CFBundleURLName</key>
+        <string>${app_name}</string>
+        <key>CFBundleURLSchemes</key>
+        <array>
+            <string>zed</string>
+        </array>
+    </dict>
+</array>
+EOF
+    sed 's/Zed/Zed Lite/g' crates/zed/resources/info/DocumentTypes.plist
+    sed 's/Zed/Zed Lite/g' crates/zed/resources/info/Permissions.plist
+    cat crates/zed/resources/info/SupportedPlatforms.plist
+    cat <<EOF
+</dict>
+</plist>
+EOF
+} > "${app}/Contents/Info.plist"
+plutil -lint "${app}/Contents/Info.plist" >/dev/null
+
+echo "Signing (ad hoc)"
+entitlements=crates/zed/resources/zed.entitlements
+codesign --force --options runtime --entitlements "$entitlements" --sign - "${app}/Contents/MacOS/cli"
+codesign --force --options runtime --entitlements "$entitlements" --sign - "${app}/Contents/MacOS/zedlite"
+codesign --force --options runtime --entitlements "$entitlements" --sign - "$app"
+codesign --verify --strict "$app"
+
+if pgrep -f "${install_path}/Contents/MacOS/zedlite" >/dev/null; then
+    echo "Quitting the running ${app_name}"
+    osascript -e "tell application id \"${bundle_id}\" to quit" || true
+    for _ in $(seq 1 50); do
+        pgrep -f "${install_path}/Contents/MacOS/zedlite" >/dev/null || break
+        sleep 0.2
+    done
+fi
+
+echo "Installing to ${install_path}"
+rm -rf "$install_path"
+ditto "$app" "$install_path"
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$install_path"
+
+# First install only: start from the user's Zed configuration (settings, keymap, tasks, themes).
+config_dir="$HOME/.config/zedlite"
+if [[ ! -e "$config_dir" && -d "$HOME/.config/zed" ]]; then
+    echo "Copying Zed configuration into ${config_dir}"
+    mkdir -p "$config_dir"
+    for item in settings.json keymap.json tasks.json themes snippets; do
+        if [[ -e "$HOME/.config/zed/$item" ]]; then
+            cp -R "$HOME/.config/zed/$item" "$config_dir/"
+        fi
+    done
+fi
+
+# The Charmed Icons+ fork is not in the extension registry, so it is installed the way Zed installs a
+# dev extension: a symlink in the installed extensions directory to a checkout of its source.
+extensions_dir="$HOME/Library/Application Support/ZedLite/extensions"
+icons_source="$extensions_dir/dev/charmed-icons-plus"
+if [[ -d "$icons_source/.git" ]]; then
+    git -C "$icons_source" pull --ff-only --quiet
+else
+    git clone --quiet --depth 1 https://github.com/lucas-barake/zed-charmed-icons "$icons_source"
+fi
+mkdir -p "$extensions_dir/installed"
+ln -sfn "$icons_source" "$extensions_dir/installed/charmed-icons-plus"
+
+echo "Installed ${app_name} ${version}"

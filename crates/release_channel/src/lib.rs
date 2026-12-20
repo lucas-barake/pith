@@ -208,7 +208,7 @@ impl ReleaseChannel {
             ReleaseChannel::Dev => "Zed Dev",
             ReleaseChannel::Nightly => "Zed Nightly",
             ReleaseChannel::Preview => "Zed Preview",
-            ReleaseChannel::Stable => "Zed",
+            ReleaseChannel::Stable => "Zed Lite",
         }
     }
 
@@ -239,7 +239,7 @@ impl ReleaseChannel {
                 ReleaseChannel::Dev => "dev.zed.Zed-Dev",
                 ReleaseChannel::Nightly => "dev.zed.Zed-Nightly",
                 ReleaseChannel::Preview => "dev.zed.Zed-Preview",
-                ReleaseChannel::Stable => "dev.zed.Zed",
+                ReleaseChannel::Stable => "dev.zedlite.ZedLite",
             }
         }
     }
