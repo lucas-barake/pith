@@ -148,7 +148,7 @@ pub use toolbar::{
     PaneSearchBarCallbacks, Toolbar, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView,
 };
 pub use ui;
-use ui::{Window, prelude::*};
+use ui::{CornerMask, Window, prelude::*};
 use url::Url;
 use util::{
     ResultExt, TryFutureExt,
@@ -9170,6 +9170,7 @@ impl Workspace {
         // this, toggle_panel_focus cannot focus the panel when the dock is closed.
         let dock = dock.read(cx);
         if let Some(panel) = dock.visible_panel() {
+            container = container.p(island_half_gap(cx));
             let size_state = dock.stored_panel_size_state(panel.as_ref());
             let min_size = panel.min_size(window, cx);
             if position.axis() == Axis::Horizontal {
@@ -9368,16 +9369,25 @@ impl Workspace {
             .when(window.is_a11y_active(), |this| {
                 this.track_focus(&self.region_focus_handles.editor)
             })
-            .relative()
             .size_full()
-            .child(self.center.render(
-                self.zoomed.as_ref(),
-                self.maximized_pane.as_ref(),
-                render_cx,
-                window,
-                cx,
-            ))
-            .children(self.center_overlay.clone())
+            .p(island_half_gap(cx))
+            .child(
+                div()
+                    .debug_selector(|| "editor_island".into())
+                    .relative()
+                    .size_full()
+                    .rounded_lg()
+                    .bg(cx.theme().colors().editor_background)
+                    .child(self.center.render(
+                        self.zoomed.as_ref(),
+                        self.maximized_pane.as_ref(),
+                        render_cx,
+                        window,
+                        cx,
+                    ))
+                    .children(self.center_overlay.clone())
+                    .child(CornerMask::new(cx.theme().colors().background)),
+            )
     }
 
     pub fn for_window(window: &Window, cx: &App) -> Option<Entity<Workspace>> {
@@ -10263,6 +10273,12 @@ impl Render for DraggedDock {
     }
 }
 
+/// Every island (the editor area and each open dock) and the workspace edge
+/// are padded by this, so neighbouring islands sit a full gap apart.
+fn island_half_gap(cx: &App) -> Pixels {
+    DynamicSpacing::Base03.px(cx)
+}
+
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         static FIRST_PAINT: AtomicBool = AtomicBool::new(true);
@@ -10277,11 +10293,7 @@ impl Render for Workspace {
             self.centered_layout && self.zoomed.is_some() && self.zoomed_position.is_none();
         let render_padding = |size| {
             (size > 0.0).then(|| {
-                div()
-                    .h_full()
-                    .w(relative(size))
-                    .bg(cx.theme().colors().editor_background)
-                    .border_color(cx.theme().colors().pane_group_border)
+                div().h_full().w(relative(size))
             })
         };
         let render_centered_paddings = |enabled: bool| {
@@ -10391,9 +10403,7 @@ impl Render for Workspace {
                             .flex()
                             .flex_col()
                             .overflow_hidden()
-                            .border_t_1()
-                            .border_b_1()
-                            .border_color(colors.border)
+                            .p(island_half_gap(cx))
                             .child({
                                 let this = cx.entity();
                                 canvas(
@@ -10432,6 +10442,8 @@ impl Render for Workspace {
                                     |_, _, _, _| {},
                                 )
                                 .absolute()
+                                .top_0()
+                                .left_0()
                                 .size_full()
                             })
                             .when(self.zoomed.is_none(), |this| {
@@ -10504,7 +10516,7 @@ impl Render for Workspace {
                                                                 .when_some(
                                                                     centered_paddings.0,
                                                                     |this, p| {
-                                                                        this.child(p.border_r_1())
+                                                                        this.child(p)
                                                                     },
                                                                 )
                                                                 .child(self.render_center(
@@ -10515,7 +10527,7 @@ impl Render for Workspace {
                                                                 .when_some(
                                                                     centered_paddings.1,
                                                                     |this, p| {
-                                                                        this.child(p.border_l_1())
+                                                                        this.child(p)
                                                                     },
                                                                 ),
                                                         ),
@@ -10567,9 +10579,7 @@ impl Render for Workspace {
                                                                         .when_some(
                                                                             centered_paddings.0,
                                                                             |this, p| {
-                                                                                this.child(
-                                                                                    p.border_r_1(),
-                                                                                )
+                                                                                this.child(p)
                                                                             },
                                                                         )
                                                                         .child(self.render_center(
@@ -10580,9 +10590,7 @@ impl Render for Workspace {
                                                                         .when_some(
                                                                             centered_paddings.1,
                                                                             |this, p| {
-                                                                                this.child(
-                                                                                    p.border_l_1(),
-                                                                                )
+                                                                                this.child(p)
                                                                             },
                                                                         ),
                                                                 ),
@@ -10634,9 +10642,7 @@ impl Render for Workspace {
                                                                         .when_some(
                                                                             centered_paddings.0,
                                                                             |this, p| {
-                                                                                this.child(
-                                                                                    p.border_r_1(),
-                                                                                )
+                                                                                this.child(p)
                                                                             },
                                                                         )
                                                                         .child(self.render_center(
@@ -10647,9 +10653,7 @@ impl Render for Workspace {
                                                                         .when_some(
                                                                             centered_paddings.1,
                                                                             |this, p| {
-                                                                                this.child(
-                                                                                    p.border_l_1(),
-                                                                                )
+                                                                                this.child(p)
                                                                             },
                                                                         ),
                                                                 ),
@@ -10689,7 +10693,7 @@ impl Render for Workspace {
                                                         .flex_1()
                                                         .when_some(
                                                             centered_paddings.0,
-                                                            |this, p| this.child(p.border_r_1()),
+                                                            |this, p| this.child(p),
                                                         )
                                                         .child(self.render_center(
                                                             &pane_render_context,
@@ -10698,7 +10702,7 @@ impl Render for Workspace {
                                                         ))
                                                         .when_some(
                                                             centered_paddings.1,
-                                                            |this, p| this.child(p.border_l_1()),
+                                                            |this, p| this.child(p),
                                                         ),
                                                 )
                                                 .children(self.render_dock(
@@ -10723,7 +10727,7 @@ impl Render for Workspace {
                                     (left, right) => h_flex()
                                         .size_full()
                                         .when_some(left, |this, padding| {
-                                            this.child(padding.border_r_1().debug_selector(|| {
+                                            this.child(padding.debug_selector(|| {
                                                 "zoomed_centered_layout_left_padding".into()
                                             }))
                                         })
@@ -10736,7 +10740,7 @@ impl Render for Workspace {
                                                 .child(zoomed_view),
                                         )
                                         .when_some(right, |this, padding| {
-                                            this.child(padding.border_l_1().debug_selector(|| {
+                                            this.child(padding.debug_selector(|| {
                                                 "zoomed_centered_layout_right_padding".into()
                                             }))
                                         })
@@ -17210,6 +17214,46 @@ mod tests {
             (None, None),
             "a zoomed dock should not receive centered layout padding"
         );
+    }
+
+    #[gpui::test]
+    async fn test_editor_and_docks_render_as_separated_islands(cx: &mut TestAppContext) {
+        init_test(cx);
+        let fs = FakeFs::new(cx.executor());
+        let project = Project::test(fs, None, cx).await;
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| Workspace::test_new(project, window, cx));
+
+        add_an_item_to_active_pane(cx, &workspace, 1);
+        workspace.update_in(cx, |workspace, window, cx| {
+            let panel = cx.new(|cx| TestPanel::new(DockPosition::Right, 100, cx));
+            workspace.add_panel(panel, window, cx);
+            workspace.toggle_dock(DockPosition::Right, window, cx);
+        });
+        cx.run_until_parked();
+
+        let half_gap = cx.update(|_, cx| island_half_gap(cx));
+        let workspace_bounds = workspace.read_with(cx, |workspace, _| workspace.bounds);
+        let editor = cx
+            .debug_bounds("editor_island")
+            .expect("the editor area should render as an island");
+        let dock = cx
+            .debug_bounds("dock_island")
+            .expect("an open dock should render as an island");
+
+        // Layout snaps to whole pixels while the gap scales with the rem size.
+        let gap = half_gap * 2.;
+        let assert_gap = |actual: Pixels, what: &str| {
+            assert!(
+                (actual - gap).abs() <= px(1.),
+                "{what} should be one island gap ({gap:?}), got {actual:?}"
+            );
+        };
+        assert!(half_gap > px(0.));
+        assert_gap(editor.left() - workspace_bounds.left(), "editor to window edge");
+        assert_gap(editor.top() - workspace_bounds.top(), "editor to window top");
+        assert_gap(dock.left() - editor.right(), "editor to dock");
+        assert_gap(workspace_bounds.right() - dock.right(), "dock to window edge");
     }
 
     fn zoomed_padding_bounds(
