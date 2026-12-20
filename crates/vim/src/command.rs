@@ -202,10 +202,10 @@ pub struct VimSet {
 /// Saves the current file with optional save intent.
 #[derive(Clone, PartialEq, Action)]
 #[action(namespace = vim, no_json, no_register)]
-struct VimSave {
-    pub range: Option<CommandRange>,
-    pub save_intent: Option<SaveIntent>,
-    pub filename: String,
+pub struct VimSave {
+    pub(crate) range: Option<CommandRange>,
+    pub(crate) save_intent: Option<SaveIntent>,
+    pub(crate) filename: String,
 }
 
 /// Deletes the specified marks from the editor.
@@ -1752,11 +1752,11 @@ fn generate_commands(_: &App) -> Vec<VimCommand> {
         VimCommand::new(("sort i", ""), SortLinesCaseInsensitive)
             .range(select_range)
             .default_range(CommandRange::buffer()),
-        VimCommand::str(("E", "xplore"), "project_panel::ToggleFocus"),
-        VimCommand::str(("H", "explore"), "project_panel::ToggleFocus"),
-        VimCommand::str(("L", "explore"), "project_panel::ToggleFocus"),
-        VimCommand::str(("S", "explore"), "project_panel::ToggleFocus"),
-        VimCommand::str(("Ve", "xplore"), "project_panel::ToggleFocus"),
+        VimCommand::str(("E", "xplore"), "oil::Open"),
+        VimCommand::str(("H", "explore"), "oil::Open"),
+        VimCommand::str(("L", "explore"), "oil::Open"),
+        VimCommand::str(("S", "explore"), "oil::Open"),
+        VimCommand::str(("Ve", "xplore"), "oil::Open"),
         VimCommand::str(("te", "rm"), "terminal_panel::Toggle"),
         VimCommand::str(("T", "erm"), "terminal_panel::Toggle"),
         VimCommand::str(("C", "ollab"), "collab_panel::ToggleFocus"),
