@@ -198,11 +198,12 @@ impl RenderOnce for UpdateButton {
 
         h_flex()
             .mr_2()
-            .rounded_sm()
+            .rounded_lg()
             .border_1()
             .border_color(border_color)
             .child(
                 ButtonLike::new(button_id)
+                    .size(ButtonSize::Compact)
                     .child(label_row)
                     .when_some(tooltip, |this, tooltip| this.tooltip(tooltip))
                     .disabled(self.disabled)
@@ -213,6 +214,7 @@ impl RenderOnce for UpdateButton {
                     div().border_l_1().border_color(border_color).child(
                         IconButton::new(dismiss_button_id, IconName::Close)
                             .icon_size(IconSize::Indicator)
+                            .size(ButtonSize::Compact)
                             .when_some(self.on_dismiss, |this, handler| this.on_click(handler))
                             .tooltip(Tooltip::text("Dismiss")),
                     ),
