@@ -2778,6 +2778,70 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn test_project_search_keys_toggle_the_search_popup(cx: &mut TestAppContext) {
+        let app_state = init_test(cx);
+        cx.update(|cx| {
+            vim::init(cx);
+            for keymap in ["keymaps/default-macos.json", "keymaps/vim.json"] {
+                let bindings =
+                    settings::KeymapFile::load_asset_allow_partial_failure(keymap, cx).unwrap();
+                cx.bind_keys(bindings);
+            }
+        });
+        cx.update(|cx| {
+            SettingsStore::update_global(cx, |store, cx| {
+                store.update_user_settings(cx, |settings| settings.vim_mode = Some(true));
+            });
+        });
+        app_state
+            .fs
+            .as_fake()
+            .insert_tree(path!("/root"), json!({ "main.rs": "fn main() {}" }))
+            .await;
+        cx.update(|cx| {
+            open_paths(
+                &[PathBuf::from(path!("/root/main.rs"))],
+                app_state.clone(),
+                workspace::OpenOptions::default(),
+                cx,
+            )
+        })
+        .await
+        .unwrap();
+        let window = cx.windows()[0].downcast::<MultiWorkspace>().unwrap();
+        let workspace = window
+            .read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone())
+            .unwrap();
+        let cx = &mut VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        let popup_open = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |workspace, cx| {
+                workspace
+                    .active_modal::<search::text_finder::TextFinder>(cx)
+                    .is_some()
+            })
+        };
+
+        cx.simulate_keystrokes("g /");
+        cx.run_until_parked();
+        assert!(popup_open(cx), "vim `g /` opens the search popup");
+        assert!(
+            workspace.read_with(cx, |workspace, cx| workspace
+                .active_item_as::<search::ProjectSearchView>(cx)
+                .is_none()),
+            "no project search tab is opened"
+        );
+
+        cx.simulate_keystrokes("cmd-shift-f");
+        cx.run_until_parked();
+        assert!(!popup_open(cx), "the same shortcut closes it");
+
+        cx.simulate_keystrokes("cmd-shift-f");
+        cx.run_until_parked();
+        assert!(popup_open(cx), "cmd-shift-f opens it");
+    }
+
+    #[gpui::test]
     async fn test_open_non_existing_file(cx: &mut TestAppContext) {
         let app_state = init_test(cx);
         app_state
