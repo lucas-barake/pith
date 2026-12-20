@@ -285,3 +285,37 @@ async fn test_opens_without_a_file(cx: &mut TestAppContext) {
         (path!("/root").into(), "src/ |\nREADME.md".into())
     );
 }
+
+#[gpui::test]
+async fn test_closing_refocuses_the_editor(cx: &mut TestAppContext) {
+    init_test(cx);
+    let (workspace, _fs, cx) = open_workspace(cx).await;
+    let editor = workspace
+        .read_with(cx, |workspace, cx| workspace.active_item_as::<editor::Editor>(cx))
+        .expect("main.rs is open in an editor");
+
+    // Vim's status bar mode follows the editor's Focused event, so closing the explorer
+    // must deliver it again or the mode indicator goes blank.
+    let focused_events = std::rc::Rc::new(std::cell::Cell::new(0));
+    let _subscription = cx.update(|_, cx| {
+        let focused_events = focused_events.clone();
+        cx.subscribe(&editor, move |_, event: &editor::EditorEvent, _| {
+            if matches!(event, editor::EditorEvent::Focused) {
+                focused_events.set(focused_events.get() + 1);
+            }
+        })
+    });
+
+    for close in ["q", "escape"] {
+        cx.simulate_keystrokes("-");
+        cx.run_until_parked();
+        assert!(oil(&workspace, cx).is_some());
+        let before = focused_events.get();
+
+        cx.simulate_keystrokes(close);
+        cx.run_until_parked();
+        assert!(oil(&workspace, cx).is_none(), "{close} closes the explorer");
+        assert_eq!(focused_events.get(), before + 1, "{close} refocuses main.rs");
+        assert!(cx.update(|window, cx| gpui::Focusable::focus_handle(editor.read(cx), cx).is_focused(window)));
+    }
+}
