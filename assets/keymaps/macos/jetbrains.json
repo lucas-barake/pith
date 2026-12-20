@@ -88,7 +88,6 @@
       "ctrl-space": "editor::ShowCompletions",
       "cmd-j": "editor::Hover",
       "cmd-p": "editor::ShowSignatureHelp",
-      "cmd-\\": "assistant::InlineAssist",
       "ctrl-alt-h": "call_hierarchy::ShowIncomingCalls",
     },
   },
@@ -103,12 +102,6 @@
     "context": "BufferSearchBar && !in_replace > Editor",
     "bindings": {
       "shift-enter": "search::SelectPreviousMatch",
-    },
-  },
-  {
-    "context": "AcpThreadSearchBar > Editor",
-    "bindings": {
-      "shift-enter": "agent::SelectPreviousThreadMatch",
     },
   },
   {
@@ -179,18 +172,6 @@
     },
   },
   {
-    "context": "ProjectPanel",
-    "bindings": {
-      "enter": "project_panel::Open",
-      "cmd-shift-f": "project_panel::NewSearchInDirectory",
-      "cmd-backspace": ["project_panel::Trash", { "skip_prompt": false }],
-      "backspace": ["project_panel::Trash", { "skip_prompt": false }],
-      "delete": ["project_panel::Trash", { "skip_prompt": false }],
-      "shift-delete": ["project_panel::Delete", { "skip_prompt": false }],
-      "shift-f6": "project_panel::Rename",
-    },
-  },
-  {
     "context": "Terminal",
     "bindings": {
       "cmd-t": "workspace::NewTerminal",
@@ -202,21 +183,9 @@
     },
   },
   { "context": "GitPanel", "bindings": { "cmd-0": "workspace::CloseActiveDock" } },
-  { "context": "ProjectPanel", "bindings": { "cmd-1": "workspace::CloseActiveDock" } },
   { "context": "DebugPanel", "bindings": { "cmd-5": "workspace::CloseActiveDock" } },
   { "context": "Diagnostics > Editor", "bindings": { "cmd-6": "pane::CloseActiveItem" } },
   { "context": "OutlinePanel", "bindings": { "cmd-7": "workspace::CloseActiveDock" } },
-  {
-    // `cmd-alt-l` is bound to `editor::Format` (jetbrains "Reformat Code") in
-    // the Editor context above, which collides with the default
-    // `agent::OpenRulesLibrary` binding. Mirror the windows keymap and use
-    // `shift-alt-l` instead so the menu hint and the action stay in sync.
-    "context": "AgentPanel",
-    "bindings": {
-      "cmd-alt-l": null,
-      "shift-alt-l": "agent::OpenRulesLibrary",
-    },
-  },
   {
     "context": "Dock || Workspace || OutlinePanel || ProjectPanel || CollabPanel",
     "bindings": {

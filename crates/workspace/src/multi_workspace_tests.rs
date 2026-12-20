@@ -2,7 +2,6 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::item::test::TestItem;
-use agent_settings::AgentSettings;
 use client::proto;
 use fs::{FakeFs, Fs};
 use gpui::{TestAppContext, VisualTestContext};
@@ -17,7 +16,50 @@ fn init_test(cx: &mut TestAppContext) {
         cx.set_global(settings_store);
         theme_settings::init(theme::LoadThemes::JustBase, cx);
         DisableAiSettings::register(cx);
+        DisableAiSettings::override_global(DisableAiSettings { disable_ai: false }, cx);
     });
+}
+
+struct TestSidebar {
+    focus_handle: FocusHandle,
+}
+
+impl TestSidebar {
+    fn new(cx: &mut Context<Self>) -> Self {
+        Self {
+            focus_handle: cx.focus_handle(),
+        }
+    }
+}
+
+impl EventEmitter<SidebarEvent> for TestSidebar {}
+
+impl Focusable for TestSidebar {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for TestSidebar {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        gpui::Empty
+    }
+}
+
+impl Sidebar for TestSidebar {
+    fn width(&self, _cx: &App) -> Pixels {
+        px(300.)
+    }
+
+    fn set_width(&mut self, _width: Option<Pixels>, _cx: &mut Context<Self>) {}
+
+    fn has_notifications(&self, _cx: &App) -> bool {
+        false
+    }
+
+    fn side(&self, _cx: &App) -> SidebarSide {
+        SidebarSide::Left
+    }
 }
 
 fn setup_multi_workspace<'a>(
@@ -118,7 +160,7 @@ async fn test_sidebar_disabled_when_disable_ai_is_enabled(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-async fn test_multi_workspace_collapses_when_agent_is_disabled(cx: &mut TestAppContext) {
+async fn test_multi_workspace_collapses_when_disable_ai_is_enabled(cx: &mut TestAppContext) {
     init_test(cx);
     let fs = FakeFs::new(cx.executor());
     fs.insert_tree("/root_a", json!({ "file.txt": "" })).await;
@@ -140,9 +182,7 @@ async fn test_multi_workspace_collapses_when_agent_is_disabled(cx: &mut TestAppC
     });
 
     cx.update(|_window, cx| {
-        let mut settings = AgentSettings::get_global(cx).clone();
-        settings.enabled = false;
-        AgentSettings::override_global(settings, cx);
+        DisableAiSettings::override_global(DisableAiSettings { disable_ai: true }, cx);
     });
     cx.run_until_parked();
 
@@ -317,7 +357,9 @@ async fn test_open_new_window_does_not_open_sidebar_on_existing_window(cx: &mut 
 }
 
 #[gpui::test]
-async fn test_open_directory_in_existing_window_opens_sidebar(cx: &mut TestAppContext) {
+async fn test_open_directory_in_existing_window_with_sidebar_opens_sidebar(
+    cx: &mut TestAppContext,
+) {
     init_test(cx);
 
     let app_state = cx.update(AppState::test);
@@ -328,7 +370,12 @@ async fn test_open_directory_in_existing_window_opens_sidebar(cx: &mut TestAppCo
         .await;
 
     let project = Project::test(app_state.fs.clone(), [path!("/project_a").as_ref()], cx).await;
-    let window = cx.add_window(|window, cx| MultiWorkspace::test_new(project, window, cx));
+    let window = cx.add_window(|window, cx| {
+        let mut multi_workspace = MultiWorkspace::test_new(project, window, cx);
+        let sidebar = cx.new(TestSidebar::new);
+        multi_workspace.register_sidebar(sidebar, cx);
+        multi_workspace
+    });
     cx.run_until_parked();
 
     cx.update(|cx| {
@@ -346,7 +393,7 @@ async fn test_open_directory_in_existing_window_opens_sidebar(cx: &mut TestAppCo
         .read_with(cx, |mw, _cx| {
             assert!(
                 mw.sidebar_open(),
-                "adding a directory to an existing window opens the sidebar by default",
+                "adding a directory to a window with a sidebar opens the sidebar",
             );
             assert_eq!(mw.workspaces().count(), 2);
         })
@@ -354,7 +401,7 @@ async fn test_open_directory_in_existing_window_opens_sidebar(cx: &mut TestAppCo
 }
 
 #[gpui::test]
-async fn test_open_directory_in_existing_window_respects_auto_open_setting(
+async fn test_open_directory_in_existing_window_without_sidebar_keeps_sidebar_closed(
     cx: &mut TestAppContext,
 ) {
     init_test(cx);
@@ -365,12 +412,6 @@ async fn test_open_directory_in_existing_window_respects_auto_open_setting(
         .await;
     fs.insert_tree(path!("/project_b"), json!({ "file.txt": "" }))
         .await;
-
-    cx.update(|cx| {
-        let mut settings = AgentSettings::get_global(cx).clone();
-        settings.threads_sidebar.auto_open = false;
-        AgentSettings::override_global(settings, cx);
-    });
 
     let project = Project::test(app_state.fs.clone(), [path!("/project_a").as_ref()], cx).await;
     let window = cx.add_window(|window, cx| MultiWorkspace::test_new(project, window, cx));
@@ -391,7 +432,7 @@ async fn test_open_directory_in_existing_window_respects_auto_open_setting(
         .read_with(cx, |mw, _cx| {
             assert!(
                 !mw.sidebar_open(),
-                "the sidebar must stay closed when `threads_sidebar.auto_open` is disabled",
+                "the sidebar must stay closed when the window has no sidebar registered",
             );
             assert_eq!(
                 mw.workspaces().count(),

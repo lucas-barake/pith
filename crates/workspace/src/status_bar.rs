@@ -89,7 +89,7 @@ impl SidebarStatus {
                     open: mw.sidebar_open() && enabled,
                     side: mw.sidebar_side(cx),
                     has_notifications: mw.sidebar_has_notifications(cx),
-                    show_toggle: enabled,
+                    show_toggle: enabled && mw.sidebar().is_some(),
                 }
             })
             .unwrap_or_default()
@@ -237,7 +237,7 @@ impl StatusBar {
         let has_notifications = sidebar.has_notifications;
         let indicator_border = cx.theme().colors().status_bar_background;
 
-        let toggle = sidebar_side_context_menu("sidebar-status-toggle-menu", cx)
+        let toggle = sidebar_side_context_menu("sidebar-status-toggle-menu", sidebar.side)
             .anchor(if on_right {
                 Anchor::BottomRight
             } else {

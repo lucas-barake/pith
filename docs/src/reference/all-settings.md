@@ -435,27 +435,6 @@ By default, no limitations are applied to extensions.
 Patterns are not globs: `*` matches exactly one whole value, such as a command, host, package, argument, or path segment, and `**` as the last element matches all remaining ones.
 See [Restricting Capabilities](../extensions/capabilities.md#restricting-capabilities) for examples.
 
-## Audio {#audio}
-
-- Description: Select audio devices for calls.
-- Setting: `audio`
-- Default:
-
-```json [settings]
-{
-  "audio": {
-    "experimental.output_audio_device": null,
-    "experimental.input_audio_device": null
-  }
-}
-```
-
-Select devices in the Settings Editor, which stores their device IDs in these fields.
-Use `null` for the system default.
-Unavailable devices fall back to the system default.
-The dots are part of the literal property names, not nested objects.
-See [Audio Settings](../collaboration/overview.md#audio-settings) for more information.
-
 ## Autosave
 
 - Description: When to automatically save edited buffers.
@@ -4684,16 +4663,6 @@ These settings belong inside the `file_finder` object.
 - `"indexed"`: Exclude ignored files unless explicitly included, such as through `file_scan_inclusions`.
 - `"smart"`: Include ignored files for each searched worktree whose root is itself ignored.
 
-### Include Channels {#file-finder-include-channels}
-
-- Description: Include text channels in file finder results.
-- Setting: `include_channels`
-- Default: `false`
-
-**Options**
-
-`boolean` values
-
 ### Prefill Query from Selection {#file-finder-prefill-query-from-selection}
 
 - Description: Prefill the file finder query with text selected in the focused item, such as an editor or terminal.
@@ -6450,9 +6419,7 @@ Run the {#action theme_selector::Toggle} action in the command palette to see a 
     "show_worktree_name": true,
     "show_project_items": true,
     "show_onboarding_banner": true,
-    "show_user_picture": true,
     "show_user_menu": true,
-    "show_sign_in": true,
     "show_menus": false,
     "open_menus_on_hover": false,
     "button_layout": "platform_default"
@@ -6468,9 +6435,7 @@ Run the {#action theme_selector::Toggle} action in the command palette to see a 
 - `show_worktree_name`: Whether to show the worktree name button in the titlebar
 - `show_project_items`: Whether to show the project host and name in the titlebar
 - `show_onboarding_banner`: Whether to show onboarding banners in the titlebar
-- `show_user_picture`: Whether to show user picture in the titlebar
 - `show_user_menu`: Whether to show the user menu button in the titlebar (the one that displays your avatar by default and contains options like Settings, Keymap, Themes, etc.)
-- `show_sign_in`: Whether to show the sign in button in the titlebar
 - `show_menus`: Whether to show the menus in the titlebar
 - `open_menus_on_hover`: Whether to open title-bar menus on hover. Once a menu is open, hovering always switches between menus.
 - `button_layout`: The layout of window control buttons in the title bar (Linux only). Can be set to `"platform_default"` to follow the system setting, `"standard"` to use Zed's built-in layout, or a custom format like `"close:minimize,maximize"`

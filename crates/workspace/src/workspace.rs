@@ -41,7 +41,6 @@ pub use path_list::{PathList, SerializedPathList};
 pub use remote::RemoteConnectionIdentity;
 pub use toast_layer::{ToastAction, ToastLayer, ToastView};
 
-use agent_settings::AgentSettings;
 use anyhow::{Context as _, Result, anyhow};
 use client::{
     ChannelId, Client, ErrorExt, ParticipantIndex, Status, TypedEnvelope, User, UserStore,
@@ -1705,6 +1704,7 @@ pub struct Workspace {
     zoomed_position: Option<DockPosition>,
     maximized_pane: Option<WeakEntity<Pane>>,
     center: PaneGroup,
+    center_overlay: Option<AnyView>,
     left_dock: Entity<Dock>,
     bottom_dock: Entity<Dock>,
     right_dock: Entity<Dock>,
@@ -2226,6 +2226,7 @@ impl Workspace {
             maximized_pane: None,
             previous_dock_drag_coordinates: None,
             center,
+            center_overlay: None,
             panes: vec![center_pane.clone()],
             panes_by_item: Default::default(),
             active_pane: center_pane.clone(),
@@ -8987,6 +8988,19 @@ impl Workspace {
         div
     }
 
+    /// Shows a view floating over the center pane area, or removes it with `None`.
+    /// Unlike a modal it does not block other modals, so a modal (such as the vim
+    /// command line) can open on top of it and return focus to it afterwards.
+    /// The view positions itself absolutely within the center area.
+    pub fn set_center_overlay(&mut self, overlay: Option<AnyView>, cx: &mut Context<Self>) {
+        self.center_overlay = overlay;
+        cx.notify();
+    }
+
+    pub fn center_overlay(&self) -> Option<&AnyView> {
+        self.center_overlay.as_ref()
+    }
+
     pub fn has_active_modal(&self, _: &mut Window, cx: &mut App) -> bool {
         self.modal_layer.read(cx).has_active_modal()
     }
@@ -9354,6 +9368,7 @@ impl Workspace {
             .when(window.is_a11y_active(), |this| {
                 this.track_focus(&self.region_focus_handles.editor)
             })
+            .relative()
             .size_full()
             .child(self.center.render(
                 self.zoomed.as_ref(),
@@ -9362,6 +9377,7 @@ impl Workspace {
                 window,
                 cx,
             ))
+            .children(self.center_overlay.clone())
     }
 
     pub fn for_window(window: &Window, cx: &App) -> Option<Entity<Workspace>> {
@@ -11177,14 +11193,6 @@ actions!(
     ]
 );
 
-/// Opens the channel notes for a specific channel by its ID.
-#[derive(Clone, PartialEq, Deserialize, JsonSchema, Action)]
-#[action(namespace = collab)]
-#[serde(deny_unknown_fields)]
-pub struct OpenChannelNotesById {
-    pub channel_id: u64,
-}
-
 actions!(
     zed,
     [
@@ -12012,7 +12020,7 @@ pub fn open_paths(
                 if let Some(window) = creation_window {
                     window
                         .update(cx, |multi_workspace, _, cx| {
-                            if AgentSettings::get_global(cx).threads_sidebar.auto_open {
+                            if multi_workspace.sidebar().is_some() {
                                 multi_workspace.open_sidebar(cx);
                             } else {
                                 // Opening the sidebar is also what pins the
@@ -14461,7 +14469,10 @@ mod tests {
             });
         });
         cx.executor().run_until_parked();
-        assert_eq!(cx.window_title().as_deref(), Some("Zed — root1, root2"));
+        assert_eq!(
+            cx.window_title().as_deref(),
+            Some("Zed Lite — root1, root2")
+        );
 
         let item = cx.new(|cx| {
             TestItem::new(cx).with_project_items(&[TestProjectItem::new_in_worktree(
@@ -14478,7 +14489,7 @@ mod tests {
         let expected_file_path = path!("/root1/src/one.txt");
         assert_eq!(
             cx.window_title().as_deref(),
-            Some(format!("Zed — root1, root2 — one — {expected_file_path}").as_str())
+            Some(format!("Zed Lite — root1, root2 — one — {expected_file_path}").as_str())
         );
     }
 
@@ -20910,6 +20921,10 @@ mod tests {
             cx.set_global(settings_store);
             cx.set_global(db::AppDatabase::test_new());
             theme_settings::init(theme::LoadThemes::JustBase, cx);
+            project::DisableAiSettings::override_global(
+                project::DisableAiSettings { disable_ai: false },
+                cx,
+            );
         });
     }
 

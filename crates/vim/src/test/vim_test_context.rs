@@ -22,7 +22,6 @@ impl VimTestContext {
             cx.set_global(settings);
             release_channel::init(Version::new(0, 0, 0), cx);
             command_palette::init(cx);
-            project_panel::init(cx);
             outline_panel::init(cx);
             git_ui::init(cx);
             crate::init(cx);
