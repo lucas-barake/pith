@@ -19,7 +19,7 @@ use crate::{persistence, preview};
 use gpui::Action as _;
 use gpui::Focusable as _;
 use std::sync::Arc;
-use ui::{Divider, Tooltip, prelude::*};
+use ui::{Tooltip, prelude::*};
 use ui_input::ErasedEditor;
 
 pub mod window_controls;
@@ -102,27 +102,30 @@ impl<D: PickerDelegate> Picker<D> {
         if let Some(custom) = self.delegate.render_editor(editor, window, cx) {
             return custom;
         }
-        let editor_position = self.delegate.editor_position();
+        let colors = cx.theme().colors();
 
-        v_flex()
-            .when(editor_position == PickerEditorPosition::End, |this| {
-                this.child(Divider::horizontal())
-            })
-            .child(
-                h_flex()
-                    .h_9()
-                    .px_2p5()
-                    .flex_none()
-                    .overflow_hidden()
-                    .child(div().flex_1().child(editor.render(window, cx)))
-                    .children(self.delegate.searchbar_trailer(window, cx))
-                    .when(self.delegate.supports_multi_select(), |this| {
-                        this.child(self.render_multi_select_toggle(cx))
-                    }),
-            )
-            .when(editor_position == PickerEditorPosition::Start, |this| {
-                this.child(Divider::horizontal())
-            })
+        div().flex_none().p_1p5().child(
+            h_flex()
+                .h_9()
+                .pl_2p5()
+                .pr_1()
+                .gap_2()
+                .overflow_hidden()
+                .rounded_lg()
+                .bg(colors.editor_background)
+                .border_1()
+                .border_color(colors.border_variant.opacity(0.5))
+                .child(
+                    Icon::new(IconName::MagnifyingGlass)
+                        .size(IconSize::Small)
+                        .color(Color::Muted),
+                )
+                .child(div().flex_1().child(editor.render(window, cx)))
+                .children(self.delegate.searchbar_trailer(window, cx))
+                .when(self.delegate.supports_multi_select(), |this| {
+                    this.child(self.render_multi_select_toggle(cx))
+                }),
+        )
     }
 
     /// The multi-select toggle is picker-owned so it can reflect the mode,
