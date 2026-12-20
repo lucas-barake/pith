@@ -823,7 +823,6 @@ impl Focusable for Oil {
 
 impl Render for Oil {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let border_color = cx.theme().colors().border_variant;
         let home = std::env::home_dir();
         let title = match home.as_deref().and_then(|home| self.current.strip_prefix(home).ok()) {
             Some(relative) if relative.as_os_str().is_empty() => "~/".to_string(),
@@ -853,6 +852,7 @@ impl Render for Oil {
             .max_w(px(560.))
             .occlude()
             .elevation_3(cx)
+            .bg(cx.theme().colors().editor_background)
             .overflow_hidden()
             .capture_action(cx.listener(|this, _: &vim::VimSave, window, cx| {
                 cx.stop_propagation();
@@ -887,11 +887,9 @@ impl Render for Oil {
             .on_action(cx.listener(|this, _: &Refresh, window, cx| this.reload(window, cx)))
             .child(
                 h_flex()
-                    .px_2()
-                    .py_1()
+                    .px_3()
+                    .py_2()
                     .gap_1()
-                    .border_b_1()
-                    .border_color(border_color)
                     .child(
                         Label::new(title)
                             .size(LabelSize::Small)

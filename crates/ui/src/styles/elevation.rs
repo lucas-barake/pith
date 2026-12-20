@@ -47,33 +47,27 @@ impl ElevationIndex {
             ElevationIndex::EditorSurface => vec![],
 
             ElevationIndex::ElevatedSurface => vec![
-                BoxShadow::new(px(0.), px(2.), hsla(0., 0., 0., 0.12)).blur_radius(px(3.)),
                 BoxShadow::new(
                     px(0.),
-                    px(1.),
-                    hsla(0., 0., 0., if is_light { 0.03 } else { 0.06 }),
-                ),
+                    px(2.),
+                    hsla(0., 0., 0., if is_light { 0.06 } else { 0.16 }),
+                )
+                .blur_radius(px(8.)),
             ],
 
             ElevationIndex::ModalSurface => vec![
                 BoxShadow::new(
                     px(0.),
-                    px(2.),
-                    hsla(0., 0., 0., if is_light { 0.06 } else { 0.12 }),
+                    px(4.),
+                    hsla(0., 0., 0., if is_light { 0.08 } else { 0.22 }),
                 )
-                .blur_radius(px(3.)),
-                BoxShadow::new(
-                    px(0.),
-                    px(3.),
-                    hsla(0., 0., 0., if is_light { 0.06 } else { 0.08 }),
-                )
-                .blur_radius(px(6.)),
-                BoxShadow::new(px(0.), px(6.), hsla(0., 0., 0., 0.04)).blur_radius(px(12.)),
+                .blur_radius(px(16.)),
                 BoxShadow::new(
                     px(0.),
                     px(1.),
                     hsla(0., 0., 0., if is_light { 0.04 } else { 0.12 }),
-                ),
+                )
+                .blur_radius(px(3.)),
             ],
 
             _ => vec![],
