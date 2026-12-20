@@ -47,7 +47,7 @@ use std::{
 use theme_settings::ThemeSettings;
 use ui::{
     ContextMenu, ContextMenuEntry, ContextMenuItem, DecoratedIcon, IconButtonShape, IconDecoration,
-    IconDecorationKind, Indicator, PopoverMenu, PopoverMenuHandle, Tab, TabBar,
+    IconDecorationKind, Indicator, KeyBinding, PopoverMenu, PopoverMenuHandle, Tab, TabBar,
     Tooltip, prelude::*, right_click_menu,
 };
 use util::{
@@ -4403,6 +4403,47 @@ impl Focusable for Pane {
     }
 }
 
+impl Pane {
+    /// The keys that start work from an empty pane, so a fresh window offers a
+    /// way forward instead of a blank surface.
+    fn render_empty_pane_hints(&self, window: &Window, cx: &App) -> impl IntoElement {
+        const HINTS: [(&str, &str); 6] = [
+            ("Find File", "file_finder::Toggle"),
+            ("Browse Files", "oil::Open"),
+            ("Commands", "command_palette::Toggle"),
+            ("Search Project", "pane::DeploySearch"),
+            ("Terminal", "terminal_panel::Toggle"),
+            ("Git", "git_panel::ToggleFocus"),
+        ];
+        let focus_handle = self.focus_handle.clone();
+        let hints = HINTS.into_iter().filter_map(|(label, action_name)| {
+            let action = cx.build_action(action_name, None).log_err()?;
+            let key_binding = KeyBinding::for_action_in(action.as_ref(), &focus_handle, cx);
+            key_binding.has_binding(window).then(|| {
+                h_flex()
+                    .w_full()
+                    .justify_between()
+                    .gap_8()
+                    .child(Label::new(label).color(Color::Muted))
+                    .child(key_binding.size(rems_from_px(14_f32)))
+            })
+        });
+
+        v_flex()
+            .w(rems(18.))
+            .gap_3()
+            .child(
+                div().mb_3().child(
+                    Label::new("pith")
+                        .size(LabelSize::Large)
+                        .weight(gpui::FontWeight::MEDIUM)
+                        .color(Color::Muted),
+                ),
+            )
+            .children(hints)
+    }
+}
+
 impl Render for Pane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut key_context = KeyContext::new_with_defaults(cx.platform_info().os);
@@ -4628,7 +4669,9 @@ impl Render for Pane {
                                         }
                                     },
                                 ));
-                            if has_worktrees || !self.should_display_welcome_page {
+                            if has_worktrees {
+                                placeholder.child(self.render_empty_pane_hints(window, cx))
+                            } else if !self.should_display_welcome_page {
                                 placeholder
                             } else {
                                 if self.welcome_page.is_none() {
