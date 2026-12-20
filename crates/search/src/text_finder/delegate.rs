@@ -54,7 +54,7 @@ use workspace::Workspace;
 use workspace::item::ItemSettings;
 use workspace::pane::Pane;
 
-use super::{Fold, SearchMatch, Unfold};
+use super::{Fold, ResultPosition, SearchMatch, Unfold};
 use crate::project_search::{ActiveSettings, ProjectSearch};
 use crate::{ProjectSearchView, SearchOption, SearchOptions};
 
@@ -90,6 +90,8 @@ pub struct Delegate {
     pub(crate) collapsed_paths: HashSet<ProjectPath>,
     pub(crate) query_editor: Option<Entity<Editor>>,
     pub(crate) regex_language: Option<Arc<Language>>,
+    /// The match to select once it streams in, so reopening the finder lands where it was left.
+    pub(crate) pending_position: Option<ResultPosition>,
 }
 
 /// Wrapper with Eq is path + range equality
@@ -331,6 +333,7 @@ impl Delegate {
                 collapsed_paths: HashSet::default(),
                 query_editor: None,
                 regex_language: None,
+                pending_position: None,
             });
 
             this
@@ -394,6 +397,16 @@ impl Delegate {
             .map(|search_match| search_match.line_number)
             .max()
             .unwrap_or(0);
+
+        if let Some(position) = &self.pending_position
+            && let Some(index) = self.entries.iter().position(|entry| {
+                matches!(entry, Entry::Match(match_index) if position.is(&self.matches[*match_index]))
+            })
+        {
+            self.pending_position = None;
+            self.selected_index = index;
+            return;
+        }
 
         self.selected_index = previously_selected_match
             .and_then(|match_index| {
@@ -470,7 +483,7 @@ impl Delegate {
         cx.notify();
     }
 
-    fn selected_search_match(&self) -> Option<&SearchMatch> {
+    pub(crate) fn selected_search_match(&self) -> Option<&SearchMatch> {
         self.search_match_for_entry(self.selected_index)
     }
 
@@ -721,7 +734,7 @@ pub(crate) async fn matches_to_multibuffer(
     PopulateProjectSearch::Completed
 }
 
-const SEARCH_DEBOUNCE: Duration = Duration::from_millis(100);
+pub(crate) const SEARCH_DEBOUNCE: Duration = Duration::from_millis(100);
 const CLICK_THRESHOLD: Duration = Duration::from_millis(50);
 const DOUBLE_CLICK_THRESHOLD: Duration = Duration::from_millis(300);
 const SEARCH_RESULTS_BATCH_SIZE: usize = 256;
@@ -850,6 +863,7 @@ impl PickerDelegate for Delegate {
         _cx: &mut Context<Picker<Self>>,
     ) {
         self.selected_index = ix;
+        self.pending_position = None;
         self.last_selection_change_time = Some(std::time::Instant::now());
     }
 
@@ -872,6 +886,13 @@ impl PickerDelegate for Delegate {
         // empty but we have already plundered that search's matches. Preserve
         // them on that first call, otherwise the modal would show up empty.
         let imported_from_project_search = std::mem::take(&mut self.imported_from_project_search);
+        if self
+            .pending_position
+            .as_ref()
+            .is_some_and(|position| position.query != query)
+        {
+            self.pending_position = None;
+        }
 
         let Some(search_query) = self.build_search_query(&query, cx) else {
             if query.is_empty() && imported_from_project_search {

@@ -1,5 +1,6 @@
 use std::{ops::Range, sync::atomic::Ordering};
 
+use collections::HashMap;
 use db::{
     query,
     sqlez::{domain::Domain, thread_safe_connection::ThreadSafeConnection},
@@ -7,7 +8,7 @@ use db::{
 };
 use editor::Editor;
 use gpui::{
-    App, AppContext, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
+    App, AppContext, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable, Global,
     Subscription, Task, TaskExt as _, WeakEntity, actions,
 };
 use language::Buffer;
@@ -447,6 +448,9 @@ impl TextFinder {
                     picker.delegate.search_options = options;
                 }
                 let query = seed_query.query.into_query(picker.delegate.search_options);
+                picker.delegate.pending_position = workspace_id
+                    .and_then(|id| cx.try_global::<LastResultPositions>()?.0.get(&id).cloned())
+                    .filter(|position| position.query == query);
                 picker.set_query(&query, window, cx);
                 picker.select_query(window, cx);
             }
@@ -508,6 +512,17 @@ impl ModalView for TextFinder {
         let picker = self.picker.read(cx);
         let query = picker.query(cx);
         let options = picker.delegate.search_options;
+        let position = picker
+            .delegate
+            .selected_search_match()
+            .map(|search_match| ResultPosition::of(query.clone(), search_match));
+        if let Some(workspace_id) = self.workspace_id {
+            let positions = &mut cx.default_global::<LastResultPositions>().0;
+            match position {
+                Some(position) => positions.insert(workspace_id, position),
+                None => positions.remove(&workspace_id),
+            };
+        }
         store_last_search(self.workspace_id, query, options, cx);
         DismissDecision::Dismiss(true)
     }
@@ -520,6 +535,38 @@ impl Focusable for TextFinder {
         self.picker.read(cx).focus_handle(cx)
     }
 }
+
+/// Where the selection was when the finder last closed in a workspace. Kept in memory only:
+/// it is meant for stepping through one search's results, not for surviving restarts.
+#[derive(Clone)]
+pub(crate) struct ResultPosition {
+    query: String,
+    path: ProjectPath,
+    line_number: u32,
+    match_start_byte_column: u32,
+}
+
+impl ResultPosition {
+    fn of(query: String, search_match: &SearchMatch) -> Self {
+        Self {
+            query,
+            path: search_match.path.clone(),
+            line_number: search_match.line_number,
+            match_start_byte_column: search_match.match_start_byte_column,
+        }
+    }
+
+    pub(crate) fn is(&self, search_match: &SearchMatch) -> bool {
+        self.path == search_match.path
+            && self.line_number == search_match.line_number
+            && self.match_start_byte_column == search_match.match_start_byte_column
+    }
+}
+
+#[derive(Default)]
+struct LastResultPositions(HashMap<WorkspaceId, ResultPosition>);
+
+impl Global for LastResultPositions {}
 
 #[derive(Clone)]
 pub struct SearchMatch {
@@ -753,5 +800,94 @@ mod tests {
             .read(cx)
             .as_singleton()?;
         Some(query_buffer.read(cx).language()?.name().to_string())
+    }
+
+    #[gpui::test]
+    async fn test_reopening_keeps_the_selected_match(cx: &mut TestAppContext) {
+        init_test(cx);
+
+        let fs = FakeFs::new(cx.background_executor.clone());
+        fs.insert_tree(
+            path!("/dir"),
+            json!({
+                "a.rs": "let needle = 1;\nlet needle = 2;",
+                "b.rs": "let needle = 3;",
+            }),
+        )
+        .await;
+        let project = Project::test(fs, [path!("/dir").as_ref()], cx).await;
+        let window = cx.add_window(|window, cx| MultiWorkspace::test_new(project, window, cx));
+        let workspace = window
+            .read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone())
+            .unwrap();
+        let cx = &mut VisualTestContext::from_window(window.into(), cx);
+        workspace.update(cx, |workspace, _cx| workspace.set_random_database_id());
+        let persistence_task = workspace.update_in(cx, |workspace, window, cx| {
+            workspace.flush_serialization(window, cx)
+        });
+        persistence_task.await;
+
+        let picker = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
+            workspace.update(cx, |workspace, cx| {
+                workspace
+                    .active_modal::<TextFinder>(cx)
+                    .expect("Text Finder should be open")
+                    .read(cx)
+                    .picker
+                    .clone()
+            })
+        };
+        let selected = |workspace: &Entity<Workspace>, cx: &mut VisualTestContext| {
+            picker(workspace, cx).read_with(cx, |picker, _| {
+                picker
+                    .delegate
+                    .selected_search_match()
+                    .map(|search_match| search_match.line_number)
+            })
+        };
+
+        let seed_query = SearchSeed {
+            query: QuerySeed::Query("needle".to_string()),
+            options: None,
+        };
+        workspace
+            .update_in(cx, |_, window, cx| {
+                TextFinder::open(Some(seed_query), window, cx)
+            })
+            .await;
+        cx.executor()
+            .advance_clock(delegate::SEARCH_DEBOUNCE + std::time::Duration::from_millis(50));
+        cx.run_until_parked();
+        assert_eq!(
+            picker(&workspace, cx).read_with(cx, |p, _| p.delegate.matches.len()),
+            3
+        );
+
+        picker(&workspace, cx).update_in(cx, |picker, window, cx| {
+            picker.select_next(&menu::SelectNext, window, cx);
+        });
+        let chosen = selected(&workspace, cx);
+        assert_eq!(chosen, Some(2));
+
+        workspace.update_in(cx, |workspace, window, cx| {
+            assert!(workspace.hide_modal(window, cx));
+        });
+        cx.run_until_parked();
+
+        let seed_query = workspace.update_in(cx, |workspace, window, cx| {
+            TextFinder::seed_query(workspace, window, cx)
+        });
+        workspace
+            .update_in(cx, |_, window, cx| TextFinder::open(seed_query, window, cx))
+            .await;
+        cx.executor()
+            .advance_clock(delegate::SEARCH_DEBOUNCE + std::time::Duration::from_millis(50));
+        cx.run_until_parked();
+
+        assert_eq!(
+            picker(&workspace, cx).read_with(cx, |picker, cx| picker.query(cx)),
+            "needle"
+        );
+        assert_eq!(selected(&workspace, cx), chosen);
     }
 }
