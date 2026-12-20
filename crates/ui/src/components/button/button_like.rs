@@ -463,10 +463,21 @@ pub enum ButtonSize {
 impl ButtonSize {
     pub fn rems(self) -> Rems {
         match self {
-            ButtonSize::Large => rems_from_px(32_f32),
-            ButtonSize::Medium => rems_from_px(28_f32),
-            ButtonSize::Default => rems_from_px(22_f32),
-            ButtonSize::Compact => rems_from_px(18_f32),
+            ButtonSize::Large => rems_from_px(40_f32),
+            ButtonSize::Medium => rems_from_px(36_f32),
+            ButtonSize::Default => rems_from_px(32_f32),
+            ButtonSize::Compact => rems_from_px(26_f32),
+            ButtonSize::None => rems_from_px(16_f32),
+        }
+    }
+
+    /// The side of a square icon button at this size.
+    pub fn icon_square_rems(self) -> Rems {
+        match self {
+            ButtonSize::Large => rems_from_px(36_f32),
+            ButtonSize::Medium => rems_from_px(32_f32),
+            ButtonSize::Default => rems_from_px(28_f32),
+            ButtonSize::Compact => rems_from_px(24_f32),
             ButtonSize::None => rems_from_px(16_f32),
         }
     }
@@ -810,17 +821,16 @@ impl RenderOnce for ButtonLike {
             })
             .when(is_outlined, |this| this.border_1())
             .when_some(self.rounding, |this, rounding| {
-                this.when(rounding.top_left, |this| this.rounded_tl_sm())
-                    .when(rounding.top_right, |this| this.rounded_tr_sm())
-                    .when(rounding.bottom_right, |this| this.rounded_br_sm())
-                    .when(rounding.bottom_left, |this| this.rounded_bl_sm())
+                this.when(rounding.top_left, |this| this.rounded_tl_lg())
+                    .when(rounding.top_right, |this| this.rounded_tr_lg())
+                    .when(rounding.bottom_right, |this| this.rounded_br_lg())
+                    .when(rounding.bottom_left, |this| this.rounded_bl_lg())
             })
-            .gap(DynamicSpacing::Base04.rems(cx))
+            .gap(DynamicSpacing::Base06.rems(cx))
             .map(|this| match self.size {
-                ButtonSize::Large | ButtonSize::Medium => this.px(DynamicSpacing::Base08.rems(cx)),
-                ButtonSize::Default | ButtonSize::Compact => {
-                    this.px(DynamicSpacing::Base04.rems(cx))
-                }
+                ButtonSize::Large | ButtonSize::Medium => this.px(DynamicSpacing::Base16.rems(cx)),
+                ButtonSize::Default => this.px(DynamicSpacing::Base12.rems(cx)),
+                ButtonSize::Compact => this.px(DynamicSpacing::Base08.rems(cx)),
                 ButtonSize::None => this.px_px(),
             })
             .border_color(enabled_style.border_color)

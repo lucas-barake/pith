@@ -87,6 +87,7 @@ impl Render for ActiveBufferEncoding {
 
         div().child(
             Button::new("change-encoding", text)
+                .size(ui::ButtonSize::Compact)
                 .label_size(LabelSize::Small)
                 .tab_index(0isize)
                 .on_click(cx.listener(move |this, _, window, cx| {

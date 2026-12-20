@@ -286,10 +286,11 @@ impl RenderOnce for IconButton {
             .color(icon_color)
             .group_hover_color(hover_color);
 
+        let button_square = self.base.size.icon_square_rems() * window.rem_size();
         self.base
             .map(|this| match self.shape {
                 IconButtonShape::Square => {
-                    let size = self.icon_size.square(window, cx);
+                    let size = self.icon_size.square(window, cx).max(button_square);
                     this.width(size).height(size.into())
                 }
                 IconButtonShape::Wide => this,

@@ -146,7 +146,7 @@ impl Render for ModeIndicator {
             (pending.into(), Some(mode))
         };
         h_flex()
-            .h(ButtonSize::Default.rems())
+            .h(ButtonSize::Compact.rems())
             .gap_2()
             .flex_row_reverse()
             .when(!label.is_empty(), |el| {
@@ -166,7 +166,7 @@ impl Render for ModeIndicator {
                 }
                 el.child(
                     h_flex()
-                        .h(ButtonSize::Default.rems())
+                        .h(ButtonSize::Compact.rems())
                         .min_w(rems(6.))
                         .px_2()
                         .justify_center()

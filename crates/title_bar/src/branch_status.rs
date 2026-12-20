@@ -90,6 +90,7 @@ impl Render for BranchStatus {
             })
             .trigger_with_tooltip(
                 Button::new("status-branch", name)
+                    .size(ButtonSize::Compact)
                     .label_size(LabelSize::Small)
                     .color(color)
                     .tab_index(0isize),

@@ -72,6 +72,7 @@ impl Render for DiagnosticIndicator {
             Some(
                 div().max_w(rems(28.)).min_w_0().child(
                     Button::new("diagnostic_message", SharedString::new(message))
+                        .size(ButtonSize::Compact)
                         .label_size(LabelSize::Small)
                         .truncate(true)
                         .tab_index(0isize)
@@ -116,6 +117,7 @@ impl Render for DiagnosticIndicator {
             .when(error_count > 0 || warning_count > 0, |this| {
                 this.child(
                     ButtonLike::new("diagnostic-indicator")
+                        .size(ButtonSize::Compact)
                         .child(diagnostic_indicator)
                         .tab_index(0isize)
                         .aria_label(diagnostics_label)

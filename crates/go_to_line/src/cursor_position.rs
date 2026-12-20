@@ -224,6 +224,7 @@ impl Render for CursorPosition {
 
             el.child(
                 Button::new("go-to-line-column", text)
+                    .size(ui::ButtonSize::Compact)
                     .label_size(LabelSize::Small)
                     .tab_index(0isize)
                     .aria_label(format!(
