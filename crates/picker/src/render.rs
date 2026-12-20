@@ -1,4 +1,4 @@
-use gpui::{KeyContext, canvas};
+use gpui::{BoxShadow, KeyContext, canvas, hsla};
 use settings::Settings;
 use theme_settings::ThemeSettings;
 use ui::{
@@ -70,7 +70,17 @@ impl<D: PickerDelegate> Render for Picker<D> {
         // off.
         let has_preview = self.preview.is_some();
         let content = div()
-            .when(self.draws_own_container(), |this| this.elevation_3(cx))
+            .when(self.draws_own_container(), |this| {
+                let colors = cx.theme().colors();
+                this.bg(colors.elevated_surface_background)
+                    .rounded(px(12.))
+                    .border_1()
+                    .border_color(colors.border_variant)
+                    .shadow(vec![
+                        BoxShadow::new(px(0.), px(24.), hsla(0., 0., 0., 0.55)).blur_radius(px(64.)),
+                        BoxShadow::new(px(0.), px(6.), hsla(0., 0., 0., 0.35)).blur_radius(px(16.)),
+                    ])
+            })
             .when(has_preview, |this| this.overflow_hidden())
             .child(content);
 
@@ -104,12 +114,12 @@ impl<D: PickerDelegate> Picker<D> {
         }
         let colors = cx.theme().colors();
 
-        div().flex_none().p_1p5().child(
+        div().flex_none().p_2().child(
             h_flex()
-                .h_9()
-                .pl_2p5()
-                .pr_1()
-                .gap_2()
+                .h_11()
+                .pl_3()
+                .pr_1p5()
+                .gap_2p5()
                 .overflow_hidden()
                 .rounded_lg()
                 .bg(colors.editor_background)
@@ -117,7 +127,7 @@ impl<D: PickerDelegate> Picker<D> {
                 .border_color(colors.border_variant.opacity(0.5))
                 .child(
                     Icon::new(IconName::MagnifyingGlass)
-                        .size(IconSize::Small)
+                        .size(IconSize::Medium)
                         .color(Color::Muted),
                 )
                 .child(div().flex_1().child(editor.render(window, cx)))

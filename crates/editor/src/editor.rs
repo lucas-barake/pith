@@ -12934,6 +12934,16 @@ impl ui_input::ErasedEditor for ErasedEditorImpl {
         });
     }
 
+    fn set_font_size(&self, font_size: AbsoluteLength, cx: &mut App) {
+        self.0.update(cx, |editor, cx| {
+            editor.set_text_style_refinement(TextStyleRefinement {
+                font_size: Some(font_size),
+                ..Default::default()
+            });
+            cx.notify();
+        });
+    }
+
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.0.read(cx).focus_handle(cx)
     }
@@ -12942,7 +12952,7 @@ impl ui_input::ErasedEditor for ErasedEditorImpl {
         let settings = ThemeSettings::get_global(cx);
         let theme_color = cx.theme().colors();
 
-        let text_style = TextStyle {
+        let mut text_style = TextStyle {
             font_family: settings.ui_font.family.clone(),
             font_features: settings.ui_font.features.clone(),
             font_size: rems(0.875).into(),
@@ -12952,6 +12962,9 @@ impl ui_input::ErasedEditor for ErasedEditorImpl {
             color: theme_color.text,
             ..Default::default()
         };
+        if let Some(refinement) = &self.0.read(cx).text_style_refinement {
+            text_style.refine(refinement);
+        }
         let editor_style = EditorStyle {
             background: theme_color.ghost_element_background,
             local_player: cx.theme().players().local(),

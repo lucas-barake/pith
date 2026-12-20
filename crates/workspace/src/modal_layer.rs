@@ -4,6 +4,9 @@ use gpui::{
 };
 use ui::prelude::*;
 
+/// How far down the window modals open, as a fraction of its height.
+pub const MODAL_TOP_FRACTION: f32 = 0.16;
+
 #[derive(Debug)]
 pub enum DismissDecision {
     Dismiss(bool),
@@ -301,7 +304,7 @@ impl Render for ModalLayer {
             .child(
                 v_flex()
                     .h(px(0.0))
-                    .top_20()
+                    .top(relative(MODAL_TOP_FRACTION))
                     .items_center()
                     .track_focus(&active_modal.focus_handle)
                     .child(

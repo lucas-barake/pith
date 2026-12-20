@@ -32,6 +32,7 @@ impl Head {
         cx: &mut Context<V>,
     ) -> Self {
         editor.set_placeholder_text(placeholder_text.as_ref(), window, cx);
+        editor.set_font_size(rems(1.).into(), cx);
         let this = cx.weak_entity();
         editor
             .subscribe(
