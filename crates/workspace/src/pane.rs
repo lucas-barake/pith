@@ -4435,7 +4435,7 @@ impl Pane {
             ("Find File", "file_finder::Toggle"),
             ("Browse Files", "oil::Open"),
             ("Commands", "command_palette::Toggle"),
-            ("Search Project", "pane::DeploySearch"),
+            ("Search Project", "text_finder::Toggle"),
             ("Terminal", "terminal_panel::Toggle"),
             ("Git", "git_panel::ToggleFocus"),
         ];
