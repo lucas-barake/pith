@@ -43,6 +43,7 @@ remote.workspace = true
 semver.workspace = true
 schemars.workspace = true
 serde.workspace = true
+run_script.workspace = true
 settings.workspace = true
 smallvec.workspace = true
 telemetry.workspace = true

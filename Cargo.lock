@@ -12193,6 +12193,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "run_script"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "collections",
+ "editor",
+ "fs",
+ "futures 0.3.34",
+ "gpui",
+ "language",
+ "multi_buffer",
+ "project",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ui",
+ "util",
+ "uuid",
+ "which",
+ "workspace",
+]
+
+[[package]]
 name = "rust-embed"
 version = "8.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -14424,6 +14448,7 @@ dependencies = [
  "project",
  "recent_projects",
  "remote",
+ "run_script",
  "schemars",
  "semver",
  "serde",
@@ -18228,6 +18253,7 @@ dependencies = [
  "remote_server",
  "reqwest_client",
  "rope",
+ "run_script",
  "sandbox",
  "sandbox_linux",
  "search",

@@ -396,6 +396,7 @@
     "bindings": {
       "ctrl-shift-o": "outline::Toggle",
       "ctrl-g": "go_to_line::Toggle",
+      "ctrl-alt-n": "run_script::Run",
     },
   },
   {

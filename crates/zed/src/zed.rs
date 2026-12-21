@@ -6237,6 +6237,7 @@ pub(crate) mod tests {
                 "projects",
                 "recent_projects",
                 "remote_debug",
+                "run_script",
                 "search",
                 "settings_editor",
                 "settings_profile_selector",
@@ -6460,6 +6461,7 @@ pub(crate) mod tests {
             title_bar::init(cx);
             git_ui::init(cx);
             oil::init(cx);
+            run_script::init(cx);
             outline_panel::init(cx);
             terminal_view::init(cx);
             image_viewer::init(cx);

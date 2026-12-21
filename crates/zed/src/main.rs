@@ -681,6 +681,7 @@ fn main() {
         project_bookmarks::init(cx);
         project_symbols::init(cx);
         oil::init(cx);
+        run_script::init(cx);
         outline_panel::init(cx);
         tasks_ui::init(cx);
         snippets_ui::init(cx);

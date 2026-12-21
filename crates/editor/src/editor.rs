@@ -36,6 +36,7 @@ mod inlays;
 mod inline_input;
 pub mod items;
 mod jsx_tag_auto_close;
+mod line_results;
 mod linked_editing_ranges;
 mod lsp_ext;
 mod mouse_context_menu;
@@ -124,6 +125,7 @@ pub use inlays::Inlay;
 pub use inline_input::InlineInputState;
 pub(crate) use inline_input::{InlineInputHistoryDirection, InlineInputPreview};
 pub use items::MAX_TAB_TITLE_LEN;
+pub use line_results::LineResult;
 pub use linked_editing_ranges::LinkedEdits;
 pub use lsp::CompletionContext;
 pub use lsp_ext::lsp_tasks;
@@ -196,6 +198,7 @@ use language::{
     point_to_lsp, text_diff_with_options,
 };
 use language_detection::detect_language;
+use line_results::LineResults;
 use linked_editing_ranges::refresh_linked_ranges;
 use lsp::{
     CodeActionKind, CompletionItemKind, CompletionTriggerKind, InsertTextFormat, InsertTextMode,
@@ -1008,6 +1011,7 @@ pub struct Editor {
     diagnostics_enabled: bool,
     word_completions_enabled: bool,
     inline_diagnostics: Vec<(Anchor, InlineDiagnostic)>,
+    line_results: LineResults,
     soft_wrap_mode_override: Option<language_settings::SoftWrap>,
     hard_wrap: Option<usize>,
     project: Option<Entity<Project>>,
@@ -2393,6 +2397,7 @@ impl Editor {
             show_inline_diagnostics: ProjectSettings::get_global(cx).diagnostics.inline.enabled,
             inline_diagnostics_update: Task::ready(()),
             inline_diagnostics: Vec::new(),
+            line_results: LineResults::default(),
             soft_wrap_mode_override,
             diagnostics_max_severity,
             hard_wrap: None,
@@ -10104,6 +10109,7 @@ impl Editor {
                 source,
             } => {
                 self.scrollbar_marker_state.dirty = true;
+                self.line_results.outdated = true;
                 self.active_indent_guides_state.dirty = true;
                 self.fit_gutter_line_number_width(false, cx);
                 self.refresh_active_diagnostics(cx);
