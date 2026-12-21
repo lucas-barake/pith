@@ -3018,6 +3018,11 @@ impl Workspace {
         }
     }
 
+    /// Where the panes and docks are, without the title bar and status bar.
+    pub fn bounds(&self) -> Bounds<Pixels> {
+        self.bounds
+    }
+
     pub fn status_bar(&self) -> &Entity<StatusBar> {
         &self.status_bar
     }

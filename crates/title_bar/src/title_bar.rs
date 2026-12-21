@@ -323,6 +323,7 @@ impl Render for TitleBar {
             .gap_1()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(self.update_version.clone())
+            .child(Self::render_record_mode_button(cx))
             .when(TitleBarSettings::get_global(cx).show_user_menu, |this| {
                 this.child(self.render_user_menu_button(cx))
             });
@@ -867,6 +868,27 @@ impl TitleBar {
         });
 
         worktree_button.map(|button| button.into_any_element())
+    }
+
+    fn render_record_mode_button(cx: &App) -> impl IntoElement {
+        let is_on = theme_settings::record_mode_scale(cx).is_some();
+        let tooltip = if is_on {
+            "Turn Off Record Mode"
+        } else {
+            "Make Everything Bigger for Recording"
+        };
+        Button::new("toggle_record_mode", "Record")
+            .label_size(LabelSize::Small)
+            .color(if is_on { Color::Default } else { Color::Muted })
+            .start_icon(
+                Icon::new(IconName::Circle)
+                    .size(IconSize::XSmall)
+                    .color(if is_on { Color::Error } else { Color::Muted }),
+            )
+            .tooltip(move |_, cx| Tooltip::for_action(tooltip, &zed_actions::ToggleRecordMode, cx))
+            .on_click(|_, window, cx| {
+                window.dispatch_action(Box::new(zed_actions::ToggleRecordMode), cx)
+            })
     }
 
     pub fn render_user_menu_button(&mut self, cx: &mut Context<Self>) -> impl Element {
