@@ -5739,6 +5739,65 @@ mod tests {
         );
     }
 
+    /// Which command a key runs out of the box, compared with VS Code's own defaults.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn test_keys_follow_vscode_by_default(cx: &mut TestAppContext) {
+        init_keymap_test(cx);
+        let editor = "Workspace > Pane > Editor mode=full";
+        let vim_editor = "Workspace > Pane > Editor mode=full VimControl vim_mode=normal";
+        let terminal = "Workspace > Dock > TerminalPanel > Pane > Terminal";
+
+        for (vim_mode, contexts) in [
+            (false, vec![editor, terminal]),
+            (true, vec![vim_editor, terminal]),
+        ] {
+            cx.update(|cx| {
+                SettingsStore::update_global(cx, |store, cx| {
+                    store.update_user_settings(cx, |settings| settings.vim_mode = Some(vim_mode));
+                });
+                cx.clear_key_bindings();
+                load_default_keymap(cx);
+            });
+            let action = |keys: &'static str, context: &'static str| {
+                let keys = keys
+                    .split(' ')
+                    .map(|key| gpui::Keystroke::parse(key).unwrap())
+                    .collect::<Vec<_>>();
+                let contexts = context
+                    .split(" > ")
+                    .map(|context| gpui::KeyContext::parse(context).unwrap())
+                    .collect::<Vec<_>>();
+                cx.update(|cx| {
+                    let keymap = cx.key_bindings();
+                    let (bindings, _) = keymap.borrow().bindings_for_input(&keys, &contexts);
+                    bindings.first().map(|binding| binding.action().name())
+                })
+            };
+
+            for context in &contexts {
+                assert_eq!(
+                    action("cmd-j", context),
+                    Some("workspace::ToggleBottomDock"),
+                    "{context}"
+                );
+            }
+            for (keys, expected) in [
+                ("f12", "editor::GoToDefinition"),
+                ("shift-f12", "editor::FindAllReferences"),
+                ("cmd-f12", "editor::GoToImplementation"),
+                ("cmd-shift-b", "task::Spawn"),
+                ("ctrl-cmd-left", "workspace::MoveItemToPaneInDirection"),
+                ("ctrl-cmd-right", "workspace::MoveItemToPaneInDirection"),
+                ("cmd-k cmd-q", "editor::GoToPreviousChange"),
+                ("ctrl-shift-cmd-right", "editor::SelectLargerSyntaxNode"),
+                ("ctrl-shift-cmd-left", "editor::SelectSmallerSyntaxNode"),
+            ] {
+                assert_eq!(action(keys, contexts[0]), Some(expected), "{keys}");
+            }
+        }
+    }
+
     /// The jetbrains keymap's `"shift-escape": null` has no context, so it matches at the focused
     /// element and hides any binding that only matches an ancestor, such as the panel around a
     /// focused child.
