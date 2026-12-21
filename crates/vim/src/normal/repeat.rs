@@ -8,8 +8,7 @@ use crate::{
     state::{Mode, Operator, RecordedSelection, ReplayableAction, VimGlobals},
 };
 use editor::Editor;
-use gpui::{Action, App, Context, Window, actions};
-use workspace::Workspace;
+use gpui::{Action, App, Context, Entity, Window, actions};
 
 actions!(
     vim,
@@ -112,14 +111,7 @@ impl Replayer {
         let this = self.clone();
         window.defer(cx, move |window, cx| {
             this.next(window, cx);
-            let Some(workspace) = Workspace::for_window(window, cx) else {
-                return;
-            };
-            let Some(editor) = workspace
-                .read(cx)
-                .active_item(cx)
-                .and_then(|item| item.act_as::<Editor>(cx))
-            else {
+            let Some(editor) = focused_editor(cx) else {
                 return;
             };
             editor.update(cx, |editor, cx| {
@@ -165,23 +157,20 @@ impl Replayer {
                 text,
                 utf16_range_to_replace,
             } => {
-                let Some(workspace) = Workspace::for_window(window, cx) else {
-                    return;
-                };
-                let Some(editor) = workspace
-                    .read(cx)
-                    .active_item(cx)
-                    .and_then(|item| item.act_as::<Editor>(cx))
-                else {
-                    return;
-                };
-                editor.update(cx, |editor, cx| {
-                    editor.replay_insert_event(&text, utf16_range_to_replace.clone(), window, cx)
-                })
+                if let Some(editor) = focused_editor(cx) {
+                    editor.update(cx, |editor, cx| {
+                        editor.replay_insert_event(&text, utf16_range_to_replace, window, cx)
+                    })
+                }
             }
         }
         window.defer(cx, move |window, cx| self.next(window, cx));
     }
+}
+
+fn focused_editor(cx: &mut App) -> Option<Entity<Editor>> {
+    let vim = Vim::globals(cx).focused_vim()?;
+    vim.read(cx).editor()
 }
 
 impl Vim {
