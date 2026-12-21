@@ -17,6 +17,11 @@
       "cmd-k cmd-c": ["editor::ToggleComments", { "advance_downwards": false, "comment_empty_lines": false }], // Add Line Comment (closest analog)
       "cmd-/": ["editor::ToggleComments", { "advance_downwards": false, "comment_empty_lines": false }],
       "cmd-k f12": "editor::GoToDefinitionSplit", // Open Definition to the Side
+      "cmd-f12": "editor::GoToImplementation", // Go to Implementations
+      "shift-f12": "editor::FindAllReferences", // Go to References
+      "cmd-k cmd-q": "editor::GoToPreviousChange", // Go to Last Edit Location
+      "ctrl-cmd-left": ["workspace::MoveItemToPaneInDirection", { "direction": "left" }], // Move Editor into Previous Group
+      "ctrl-cmd-right": ["workspace::MoveItemToPaneInDirection", { "direction": "right" }], // Move Editor into Next Group
     },
   },
   {
@@ -54,6 +59,7 @@
     "use_key_equivalents": true,
     "bindings": {
       "f5": "debugger::Start", // Start Debugging
+      "cmd-shift-b": "task::Spawn", // Run Build Task
     },
   },
   {
