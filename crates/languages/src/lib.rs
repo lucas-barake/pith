@@ -14,6 +14,7 @@ pub use language::*;
 use crate::{
     json::JsonTaskProvider,
     python::{BasedPyrightLspAdapter, PyreflyLspAdapter, RuffLspAdapter},
+    typescript_native::NativeTypeScriptLspAdapter,
 };
 
 mod bash;
@@ -30,6 +31,7 @@ mod rust;
 mod tailwind;
 mod tailwindcss;
 mod typescript;
+mod typescript_native;
 mod vtsls;
 mod yaml;
 
@@ -71,6 +73,7 @@ pub fn init(
         fs.clone(),
     ));
     let vtsls_adapter = Arc::new(vtsls::VtslsLspAdapter::new(node.clone(), fs.clone()));
+    let native_typescript_adapter = Arc::new(NativeTypeScriptLspAdapter::new(node.clone(), fs));
     let yaml_lsp_adapter = Arc::new(yaml::YamlLspAdapter::new(node));
 
     let built_in_languages = [
@@ -256,6 +259,10 @@ pub fn init(
     languages.register_available_lsp_adapter(
         LanguageServerName("typescript-language-server".into()),
         typescript_lsp_adapter,
+    );
+    languages.register_available_lsp_adapter(
+        NativeTypeScriptLspAdapter::SERVER_NAME,
+        native_typescript_adapter,
     );
 
     // Register Tailwind for the existing languages that should have it by default.
