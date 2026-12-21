@@ -12078,8 +12078,26 @@ impl SemanticsProvider for WeakEntity<Project> {
         position: text::Anchor,
         cx: &mut App,
     ) -> Option<Task<Option<Vec<project::Hover>>>> {
-        self.update(cx, |project, cx| project.hover(buffer, position, cx))
-            .ok()
+        let project = self.upgrade()?;
+        let hovers = project.update(cx, |project, cx| project.hover(buffer, position, cx));
+        let snapshot = buffer.read(cx).snapshot();
+        let (_, kind) = snapshot.surrounding_word(position, None);
+        let is_code = snapshot
+            .language_scope_at(position)
+            .is_none_or(|scope| !matches!(scope.override_name(), Some("comment" | "string")));
+        if kind != Some(CharKind::Word) || !is_code {
+            return Some(hovers);
+        }
+        let lsp_store = project.read(cx).lsp_store();
+        let buffer = buffer.clone();
+        Some(cx.spawn(async move |cx| {
+            let hovers = hovers.await.unwrap_or_default();
+            if !hovers.is_empty() {
+                return Some(hovers);
+            }
+            let reason = cx.update(|cx| lsp_store.read(cx).hover_unavailable(&buffer, cx))?;
+            Some(vec![hover_popover::unavailable_hover(&reason)])
+        }))
     }
 
     fn debugger_hover(

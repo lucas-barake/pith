@@ -9747,6 +9747,66 @@ impl LspStore {
         }
     }
 
+    /// Why no language server can describe the code in `buffer`, or `None` when one can, when
+    /// that is not known here, or when the settings ask for none.
+    pub fn hover_unavailable(&self, buffer: &Entity<Buffer>, cx: &App) -> Option<HoverUnavailable> {
+        let local = self.as_local()?;
+        let buffer = buffer.read(cx);
+        let language = buffer.language()?.name();
+        let worktree_id = buffer.file()?.worktree_id(cx);
+        let settings = LanguageSettings::for_buffer(buffer, cx);
+        if !settings.enable_language_server {
+            return None;
+        }
+        let registered = self.languages.lsp_adapters(&language);
+        let default_servers = registered
+            .iter()
+            .filter(|adapter| !adapter.is_opt_in_for(&language))
+            .map(|adapter| adapter.name.clone())
+            .collect::<Vec<_>>();
+        let (installed, missing): (Vec<_>, Vec<_>) = settings
+            .customized_language_servers(&default_servers)
+            .into_iter()
+            .partition(|name| {
+                registered.iter().any(|adapter| adapter.name == *name)
+                    || self.languages.load_available_lsp_adapter(name).is_some()
+            });
+
+        let mut starting = Vec::new();
+        let mut failed = Vec::new();
+        for (seed, server) in &local.language_server_ids {
+            if seed.worktree_id != worktree_id || !installed.contains(&seed.name) {
+                continue;
+            }
+            match local.language_servers.get(&server.id) {
+                Some(LanguageServerState::Running { server, .. }) => {
+                    if !matches!(
+                        server.capabilities().hover_provider,
+                        None | Some(lsp::HoverProviderCapability::Simple(false))
+                    ) {
+                        return None;
+                    }
+                }
+                Some(LanguageServerState::Starting { startup, .. }) if !startup.is_ready() => {
+                    starting.push(seed.name.clone())
+                }
+                Some(LanguageServerState::Starting { .. }) => failed.push(seed.name.clone()),
+                None => {}
+            }
+        }
+        if !installed.is_empty() && local.restricted_worktrees_tasks.contains_key(&worktree_id) {
+            Some(HoverUnavailable::Untrusted)
+        } else if !starting.is_empty() {
+            Some(HoverUnavailable::Starting(starting))
+        } else if !failed.is_empty() {
+            Some(HoverUnavailable::Failed(failed))
+        } else if !missing.is_empty() {
+            Some(HoverUnavailable::NotInstalled { language, missing })
+        } else {
+            None
+        }
+    }
+
     pub fn hover(
         &mut self,
         buffer: &Entity<Buffer>,
@@ -17165,6 +17225,18 @@ pub struct WorkspaceRefreshTask {
     current_request_token: Option<String>,
     #[allow(dead_code)]
     task: Task<()>,
+}
+
+/// Why hovering over code shows no types or documentation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HoverUnavailable {
+    Untrusted,
+    Starting(Vec<LanguageServerName>),
+    Failed(Vec<LanguageServerName>),
+    NotInstalled {
+        language: LanguageName,
+        missing: Vec<LanguageServerName>,
+    },
 }
 
 pub enum LanguageServerState {

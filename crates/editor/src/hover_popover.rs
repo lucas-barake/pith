@@ -14,11 +14,12 @@ use gpui::{
     StatefulInteractiveElement, StyleRefinement, Styled, Subscription, Task, TaskExt,
     TextStyleRefinement, Window, canvas, div, px,
 };
+use itertools::Itertools as _;
 use language::{CharKind, DiagnosticEntry, Language, LanguageRegistry};
-use lsp::DiagnosticSeverity;
+use lsp::{DiagnosticSeverity, LanguageServerName};
 use markdown::{CopyButtonVisibility, Markdown, MarkdownElement, MarkdownStyle};
 use multi_buffer::{MultiBufferOffset, MultiBufferSnapshot, ToOffset, ToPoint};
-use project::{HoverBlock, HoverBlockKind, InlayHintLabelPart};
+use project::{HoverBlock, HoverBlockKind, InlayHintLabelPart, lsp_store::HoverUnavailable};
 use settings::Settings;
 use std::{
     borrow::Cow,
@@ -684,6 +685,47 @@ fn show_hover(
 
     editor.hover_state.info_task = Some(task);
     None
+}
+
+/// Says why there is nothing to show for a symbol, and what to do about it.
+pub(crate) fn unavailable_hover(reason: &HoverUnavailable) -> project::Hover {
+    let names =
+        |names: &[LanguageServerName]| names.iter().map(|name| format!("`{name}`")).join(", ");
+    let text = match reason {
+        HoverUnavailable::Untrusted => {
+            "No type information: language servers stay off until you trust this folder, \
+            from Restricted Mode in the title bar."
+                .to_string()
+        }
+        HoverUnavailable::Starting(servers) => {
+            format!("No type information yet. Starting {}.", names(servers))
+        }
+        HoverUnavailable::Failed(servers) => format!(
+            "No type information: {} could not start. The status bar shows the error.",
+            names(servers)
+        ),
+        HoverUnavailable::NotInstalled { language, missing } => {
+            let (they_are, install) = if missing.len() == 1 {
+                ("it is", "Install the extension that provides it")
+            } else {
+                ("they are", "Install the extensions that provide them")
+            };
+            format!(
+                "No type information: your settings use {} for {language}, but {they_are} not \
+                installed.\n\n{install}, or change `language_servers` for {language} in your \
+                settings.",
+                names(missing)
+            )
+        }
+    };
+    project::Hover {
+        contents: vec![HoverBlock {
+            text,
+            kind: HoverBlockKind::Markdown,
+        }],
+        range: None,
+        language: None,
+    }
 }
 
 /// The range to use for a hover result whose language server reported no usable range.
@@ -1842,14 +1884,17 @@ mod tests {
     use crate::{
         RenameTarget,
         actions::{Cancel, ConfirmCompletion},
-        editor_tests::{handle_completion_request, init_test},
+        editor_tests::{handle_completion_request, init_test, update_test_language_settings},
         inlays::inlay_hints::tests::{cached_hint_labels, visible_hint_labels},
         test::{
-            editor_lsp_test_context::EditorLspTestContext, editor_test_context::EditorTestContext,
+            build_editor_with_project, editor_lsp_test_context::EditorLspTestContext,
+            editor_test_context::EditorTestContext,
         },
     };
     use collections::{BTreeSet, HashMap, HashSet};
     use dap::client::SessionId;
+    use fs::FakeFs;
+    use futures::FutureExt as _;
     use futures::channel::oneshot;
     use futures::future::Shared;
     use futures::stream::StreamExt;
@@ -1859,11 +1904,13 @@ mod tests {
     use markdown::parser::MarkdownEvent;
     use multi_buffer::MultiBuffer;
     use parking_lot::Mutex;
+    use project::Project;
     use project::{
         DebuggerHoverData, DebuggerHoverVariable, DocumentHighlight, Hover as ProjectHover,
         InlayHint, InlayId, InvalidationStrategy, LocationLink, ProjectTransaction,
         lsp_store::{BufferSemanticTokens, CacheInlayHints},
     };
+    use serde_json::json;
     use settings::InlayHintSettingsContent;
     use settings::{DelayMs, SettingsStore};
     use std::sync::atomic;
@@ -1871,9 +1918,106 @@ mod tests {
     use std::{ops::Range, rc::Rc, sync::Arc};
     use text::Bias;
     use text::BufferId;
+    use util::path;
 
     fn get_hover_popover_delay(cx: &gpui::TestAppContext) -> u64 {
         cx.read(|cx: &App| -> u64 { EditorSettings::get_global(cx).hover_popover_delay.0 })
+    }
+
+    /// What hovering over `test` in `fn test() {}` shows when the settings ask for `servers`
+    /// and only the fake server exists.
+    async fn hover_with_servers(
+        servers: &[&str],
+        has_hover: bool,
+        cx: &mut gpui::TestAppContext,
+    ) -> Vec<String> {
+        let servers = servers
+            .iter()
+            .map(|name| (*name).into())
+            .collect::<Vec<_>>();
+        init_test(cx, |_| {});
+        update_test_language_settings(cx, &|settings| {
+            settings.defaults.language_servers = Some(servers.clone());
+        });
+        let fs = FakeFs::new(cx.executor());
+        fs.insert_tree(path!("/a"), json!({ "main.rs": "fn test() {}" }))
+            .await;
+        let project = Project::test(fs, [path!("/a").as_ref()], cx).await;
+        let language_registry = project.read_with(cx, |project, _| project.languages().clone());
+        language_registry.add(rust_lang());
+        let mut fake_servers = language_registry.register_fake_lsp(
+            "Rust",
+            FakeLspAdapter {
+                capabilities: lsp::ServerCapabilities {
+                    hover_provider: Some(lsp::HoverProviderCapability::Simple(has_hover)),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        let (buffer, _registration) = project
+            .update(cx, |project, cx| {
+                project.open_local_buffer_with_lsp(path!("/a/main.rs"), cx)
+            })
+            .await
+            .unwrap();
+        cx.run_until_parked();
+        if let Some(Some(server)) = fake_servers.next().now_or_never() {
+            server
+                .set_request_handler::<lsp::request::HoverRequest, _, _>(|_, _| async { Ok(None) });
+        }
+        let buffer = cx.new(|cx| MultiBuffer::singleton(buffer, cx));
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            build_editor_with_project(project.clone(), buffer, window, cx)
+        });
+        editor.update_in(cx, |editor, window, cx| {
+            editor.change_selections(Default::default(), window, cx, |selections| {
+                selections.select_ranges([MultiBufferOffset(5)..MultiBufferOffset(5)])
+            });
+            hover(editor, &Hover, window, cx);
+        });
+        cx.run_until_parked();
+        editor.update(cx, |editor, cx| {
+            editor
+                .hover_state
+                .info_popovers
+                .iter()
+                .map(|popover| popover.get_rendered_text(cx))
+                .collect()
+        })
+    }
+
+    #[gpui::test]
+    async fn test_hover_says_which_server_is_not_installed(cx: &mut gpui::TestAppContext) {
+        let popovers = hover_with_servers(&["absent-ls", "..."], false, cx).await;
+        assert_eq!(popovers.len(), 1);
+        assert!(
+            popovers[0].contains("your settings use absent-ls for Rust, but it is not installed"),
+            "{popovers:?}"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_hover_names_every_server_that_is_not_installed(cx: &mut gpui::TestAppContext) {
+        let popovers = hover_with_servers(&["absent-ls", "other-ls"], false, cx).await;
+        assert_eq!(popovers.len(), 1);
+        assert!(
+            popovers[0].contains("absent-ls, other-ls for Rust, but they are not installed"),
+            "{popovers:?}"
+        );
+    }
+
+    #[gpui::test]
+    async fn test_empty_hover_of_a_working_server_stays_empty(cx: &mut gpui::TestAppContext) {
+        let popovers = hover_with_servers(&["absent-ls", "..."], true, cx).await;
+        assert_eq!(popovers, Vec::<String>::new());
+    }
+
+    #[gpui::test]
+    async fn test_hover_says_nothing_when_no_server_is_wanted(cx: &mut gpui::TestAppContext) {
+        let servers = ["!the-fake-language-server"];
+        let popovers = hover_with_servers(&servers, false, cx).await;
+        assert_eq!(popovers, Vec::<String>::new());
     }
 
     #[gpui::test]
