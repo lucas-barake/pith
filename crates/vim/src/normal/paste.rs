@@ -1,5 +1,5 @@
 use editor::{
-    DisplayPoint, MultiBufferOffset, RowExt, SelectionEffects, ToOffset,
+    DisplayPoint, Editor, MultiBufferOffset, RowExt, SelectionEffects, ToOffset,
     display_map::ToDisplayPoint, movement,
 };
 use gpui::{Action, Context, Window};
@@ -61,6 +61,7 @@ impl Vim {
                     );
                     return;
                 };
+                Editor::announce_paste(clipboard_selections.as_deref(), cx);
                 let clipboard_selections = clipboard_selections
                     .filter(|sel| sel.len() > 1 && vim.mode != Mode::VisualLine);
 
@@ -1236,6 +1237,7 @@ mod test {
                 first_line_indent: 0,
                 file_path: None,
                 line_range: None,
+                copy_id: None,
             },
             editor::ClipboardSelection {
                 len: "line two\n".len(),
@@ -1243,6 +1245,7 @@ mod test {
                 first_line_indent: 0,
                 file_path: None,
                 line_range: None,
+                copy_id: None,
             },
         ];
         cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(
@@ -1277,6 +1280,7 @@ mod test {
                 first_line_indent: 0,
                 file_path: None,
                 line_range: None,
+                copy_id: None,
             })
             .collect::<Vec<_>>();
         cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(
