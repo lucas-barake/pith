@@ -323,6 +323,11 @@ impl Render for TitleBar {
             .gap_1()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(self.update_version.clone())
+            .children(
+                self.workspace
+                    .upgrade()
+                    .and_then(|workspace| run_script::render_button(workspace.read(cx), cx)),
+            )
             .child(Self::render_record_mode_button(cx))
             .when(TitleBarSettings::get_global(cx).show_user_menu, |this| {
                 this.child(self.render_user_menu_button(cx))

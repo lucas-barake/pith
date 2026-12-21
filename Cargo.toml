@@ -126,6 +126,7 @@ members = [
     "crates/sandbox",
     "crates/sandbox_linux",
     "crates/schema_generator",
+    "crates/run_script",
     "crates/search",
     "crates/session",
     "crates/settings",
@@ -338,6 +339,7 @@ rope = { path = "crates/rope" }
 rpc = { path = "crates/rpc" }
 sandbox = { path = "crates/sandbox" }
 sandbox_linux = { path = "crates/sandbox_linux" }
+run_script = { path = "crates/run_script" }
 search = { path = "crates/search" }
 session = { path = "crates/session" }
 settings = { path = "crates/settings" }

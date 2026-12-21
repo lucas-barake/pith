@@ -2105,6 +2105,75 @@ impl EditorElement {
         elements
     }
 
+    fn layout_line_results(
+        &self,
+        snapshot: &EditorSnapshot,
+        line_layouts: &[LineWithInvisibles],
+        crease_trailers: &[Option<CreaseTrailerLayout>],
+        row_block_types: &HashMap<DisplayRow, bool>,
+        content_origin: gpui::Point<Pixels>,
+        scroll_position: gpui::Point<ScrollOffset>,
+        scroll_pixel_position: gpui::Point<ScrollPixelOffset>,
+        text_right: Pixels,
+        rows: Range<DisplayRow>,
+        line_height: Pixels,
+        em_width: Pixels,
+        style: &EditorStyle,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> HashMap<DisplayRow, AnyElement> {
+        let editor = self.editor.read(cx);
+        let buffer = snapshot.buffer_snapshot();
+        let visible: Vec<_> = editor
+            .line_results
+            .by_row(buffer)
+            .map(|(row, result)| {
+                let line_end = Point::new(row, buffer.line_len(MultiBufferRow(row)));
+                let row = line_end.to_display_point(snapshot).row();
+                (row, result.clone())
+            })
+            .filter(|(row, _)| rows.contains(row) && !row_block_types.contains_key(row))
+            .collect();
+        let opacity = if editor.line_results.outdated {
+            0.4
+        } else {
+            1.
+        };
+        let min_width = em_width * 16.;
+
+        let mut elements = HashMap::default();
+        for (row, result) in visible {
+            let ix = row.minus(rows.start) as usize;
+            let line_end = match &crease_trailers[ix] {
+                Some(crease_trailer) => crease_trailer.bounds.right(),
+                None => Pixels::from(
+                    ScrollPixelOffset::from(content_origin.x + line_layouts[ix].width)
+                        - scroll_pixel_position.x,
+                ),
+            };
+            let x = (line_end + em_width * 3.).min(text_right - min_width);
+            let y = content_origin.y + line_height * (row.as_f64() - scroll_position.y) as f32;
+            let color = result.color.color(cx);
+            let mut element = h_flex()
+                .id(("line-result", row.0))
+                .h(line_height)
+                .max_w(text_right - x)
+                .px_1()
+                .rounded_sm()
+                .bg(cx.theme().colors().editor_background)
+                .opacity(opacity)
+                .text_color(color)
+                .text_size(style.text.font_size)
+                .font(style.text.font())
+                .child(div().truncate().child(result.text))
+                .tooltip(Tooltip::text(result.details))
+                .into_any_element();
+            element.prepaint_as_root(point(x, y), AvailableSpace::min_size(), window, cx);
+            elements.insert(row, element);
+        }
+        elements
+    }
+
     fn layout_inline_code_actions(
         &self,
         display_point: DisplayPoint,
@@ -6047,6 +6116,7 @@ impl EditorElement {
                 self.paint_navigation_overlays(layout, window, cx);
                 self.paint_cursors(layout, window, cx);
                 self.paint_inline_diagnostics(layout, window, cx);
+                self.paint_line_results(layout, window, cx);
                 self.paint_inline_blame(layout, window, cx);
                 self.paint_inline_code_actions(layout, window, cx);
                 self.paint_diff_hunk_controls(layout, window, cx);
@@ -6757,6 +6827,12 @@ impl EditorElement {
     ) {
         for mut inline_diagnostic in layout.inline_diagnostics.drain() {
             inline_diagnostic.1.paint(window, cx);
+        }
+    }
+
+    fn paint_line_results(&mut self, layout: &mut EditorLayout, window: &mut Window, cx: &mut App) {
+        for (_, mut result) in layout.line_results.drain() {
+            result.paint(window, cx);
         }
     }
 
@@ -9702,6 +9778,24 @@ impl Element for EditorElement {
                         cx,
                     );
 
+                    let line_results = self.layout_line_results(
+                        &snapshot,
+                        &line_layouts,
+                        &crease_trailers,
+                        &row_block_types,
+                        content_origin,
+                        scroll_position,
+                        scroll_pixel_position,
+                        text_hitbox.bounds.right(),
+                        start_row..end_row,
+                        line_height,
+                        em_width,
+                        style,
+                        window,
+                        cx,
+                    );
+                    inline_diagnostics.retain(|row, _| !line_results.contains_key(row));
+
                     let mut inline_blame_layout = None;
                     let mut inline_code_actions = None;
                     if let Some(newest_selection_head) = newest_selection_head {
@@ -9727,19 +9821,22 @@ impl Element for EditorElement {
                                 crease_trailers.get(line_ix),
                             ) {
                                 let crease_trailer_layout = crease_trailer.as_ref();
-                                if let Some(layout) = self.layout_inline_blame(
-                                    display_row,
-                                    row_info,
-                                    line_layout,
-                                    crease_trailer_layout,
-                                    em_width,
-                                    content_origin,
-                                    scroll_position,
-                                    scroll_pixel_position,
-                                    line_height,
-                                    window,
-                                    cx,
-                                ) {
+                                if let Some(layout) = self
+                                    .layout_inline_blame(
+                                        display_row,
+                                        row_info,
+                                        line_layout,
+                                        crease_trailer_layout,
+                                        em_width,
+                                        content_origin,
+                                        scroll_position,
+                                        scroll_pixel_position,
+                                        line_height,
+                                        window,
+                                        cx,
+                                    )
+                                    .filter(|_| !line_results.contains_key(&display_row))
+                                {
                                     inline_blame_layout = Some(layout);
                                     // Blame overrides inline diagnostics
                                     inline_diagnostics.remove(&display_row);
@@ -10262,6 +10359,7 @@ impl Element for EditorElement {
                         line_numbers,
                         blamed_display_rows,
                         inline_diagnostics,
+                        line_results,
                         point_diagnostic_underline_offset,
                         inline_blame_layout,
                         inline_code_actions,
@@ -10470,6 +10568,7 @@ pub struct EditorLayout {
     display_hunks: Vec<(DisplayDiffHunk, Option<Hitbox>)>,
     blamed_display_rows: Option<Vec<AnyElement>>,
     inline_diagnostics: HashMap<DisplayRow, AnyElement>,
+    line_results: HashMap<DisplayRow, AnyElement>,
     point_diagnostic_underline_offset: Pixels,
     inline_blame_layout: Option<InlineBlameLayout>,
     inline_code_actions: Option<AnyElement>,
