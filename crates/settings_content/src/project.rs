@@ -1017,7 +1017,7 @@ pub struct LspPullDiagnosticsSettingsContent {
 pub struct InlineDiagnosticsSettingsContent {
     /// Whether or not to show inline diagnostics
     ///
-    /// Default: false
+    /// Default: true
     pub enabled: Option<bool>,
     /// Whether to only show the inline diagnostics after a delay after the
     /// last editor event.

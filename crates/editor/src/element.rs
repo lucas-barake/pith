@@ -6,6 +6,7 @@ pub(crate) use header::StickyHeader;
 pub use header::file_status_label_color;
 pub(crate) use header::{header_jump_data, render_buffer_header};
 
+use crate::diagnostics::InlineDiagnostic;
 use crate::{
     BUFFER_HEADER_PADDING, BlockId, ChunkRendererContext, ChunkReplacement, CodeActionSource,
     ConflictsOurs, ConflictsOursMarker, ConflictsOuter, ConflictsTheirs, ConflictsTheirsMarker,
@@ -1943,23 +1944,14 @@ impl EditorElement {
         display_hunks
     }
 
-    fn layout_inline_diagnostics(
+    /// The inline diagnostics on each visible row, when the settings show them.
+    fn inline_diagnostics_by_row(
         &self,
-        line_layouts: &[LineWithInvisibles],
-        crease_trailers: &[Option<CreaseTrailerLayout>],
-        row_block_types: &HashMap<DisplayRow, bool>,
-        content_origin: gpui::Point<Pixels>,
-        scroll_position: gpui::Point<ScrollOffset>,
-        scroll_pixel_position: gpui::Point<ScrollPixelOffset>,
-        edit_prediction_popover_origin: Option<gpui::Point<Pixels>>,
         start_row: DisplayRow,
         end_row: DisplayRow,
-        line_height: Pixels,
-        em_width: Pixels,
-        style: &EditorStyle,
         window: &mut Window,
         cx: &mut App,
-    ) -> HashMap<DisplayRow, AnyElement> {
+    ) -> HashMap<DisplayRow, Vec<InlineDiagnostic>> {
         let max_severity = match self
             .editor
             .read(cx)
@@ -1980,7 +1972,7 @@ impl EditorElement {
 
         let active_diagnostics_group = self.editor.read(cx).active_diagnostic_group_id();
 
-        let diagnostics_by_rows = self.editor.update(cx, |editor, cx| {
+        self.editor.update(cx, |editor, cx| {
             let snapshot = editor.snapshot(window, cx);
             editor
                 .inline_diagnostics
@@ -1996,14 +1988,37 @@ impl EditorElement {
                 .map(|(point, diag)| (point.to_display_point(&snapshot), diag.clone()))
                 .skip_while(|(point, _)| point.row() < start_row)
                 .take_while(|(point, _)| point.row() < end_row)
-                .filter(|(point, _)| !row_block_types.contains_key(&point.row()))
                 .fold(HashMap::default(), |mut acc, (point, diagnostic)| {
                     acc.entry(point.row())
                         .or_insert_with(Vec::new)
                         .push(diagnostic);
                     acc
                 })
-        });
+        })
+    }
+
+    fn layout_inline_diagnostics(
+        &self,
+        diagnostics_by_rows: HashMap<DisplayRow, Vec<InlineDiagnostic>>,
+        line_layouts: &[LineWithInvisibles],
+        crease_trailers: &[Option<CreaseTrailerLayout>],
+        row_block_types: &HashMap<DisplayRow, bool>,
+        content_origin: gpui::Point<Pixels>,
+        scroll_position: gpui::Point<ScrollOffset>,
+        scroll_pixel_position: gpui::Point<ScrollPixelOffset>,
+        edit_prediction_popover_origin: Option<gpui::Point<Pixels>>,
+        text_right: Pixels,
+        start_row: DisplayRow,
+        line_height: Pixels,
+        em_width: Pixels,
+        style: &EditorStyle,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> HashMap<DisplayRow, AnyElement> {
+        let diagnostics_by_rows: HashMap<_, _> = diagnostics_by_rows
+            .into_iter()
+            .filter(|(row, _)| !row_block_types.contains_key(row))
+            .collect();
 
         if diagnostics_by_rows.is_empty() {
             return HashMap::default();
@@ -2045,6 +2060,11 @@ impl EditorElement {
             else {
                 continue;
             };
+            let others = diagnostics
+                .iter()
+                .filter(|diagnostic| diagnostic.is_primary)
+                .count()
+                .saturating_sub(1);
 
             let pos_y = content_origin.y + line_height * (row.0 as f64 - scroll_position.y) as f32;
 
@@ -2084,17 +2104,23 @@ impl EditorElement {
             let mut element = h_flex()
                 .id(("diagnostic", row.0))
                 .h(line_height)
-                .w_full()
+                .max_w((text_right - pos_x).max(Pixels::ZERO))
                 .px_1()
                 .rounded_xs()
                 .opacity(opacity)
-                .bg(severity_to_color(&diagnostic_to_render.severity)
-                    .color(cx)
-                    .opacity(0.05))
+                .gap_2()
                 .text_color(severity_to_color(&diagnostic_to_render.severity).color(cx))
-                .text_sm()
+                .text_size(style.text.font_size)
                 .font(style.text.font())
-                .child(diagnostic_to_render.message.clone())
+                .child(div().truncate().child(diagnostic_to_render.message.clone()))
+                .when(others > 0, |this| {
+                    this.child(
+                        div()
+                            .flex_none()
+                            .text_color(Color::Muted.color(cx))
+                            .child(format!("+{others}")),
+                    )
+                })
                 .into_any();
 
             element.prepaint_as_root(point(pos_x, pos_y), AvailableSpace::min_size(), window, cx);
@@ -9170,6 +9196,30 @@ impl Element for EditorElement {
                             .or_insert(background);
                     }
 
+                    // Like the Error Lens extension, tint each line with a diagnostic in the color of
+                    // its most severe one.
+                    let diagnostics_by_row =
+                        self.inline_diagnostics_by_row(start_row, end_row, window, cx);
+                    for (row, diagnostics) in &diagnostics_by_row {
+                        let severity = diagnostics
+                            .iter()
+                            .map(|diagnostic| diagnostic.severity)
+                            .min()
+                            .unwrap_or(lsp::DiagnosticSeverity::ERROR);
+                        let color = match severity {
+                            lsp::DiagnosticSeverity::WARNING => Color::Warning,
+                            lsp::DiagnosticSeverity::INFORMATION => Color::Info,
+                            lsp::DiagnosticSeverity::HINT => Color::Hint,
+                            _ => Color::Error,
+                        };
+                        highlighted_rows.entry(*row).or_insert(LineHighlight {
+                            background: solid_background(color.color(cx).opacity(0.1)),
+                            border: None,
+                            include_gutter: false,
+                            type_id: None,
+                        });
+                    }
+
                     // Add diff review drag selection highlight to text area
                     if let Some(drag_state) = &self.editor.read(cx).diff_review_drag_state {
                         let range = drag_state.row_range(&snapshot.display_snapshot);
@@ -9762,6 +9812,7 @@ impl Element for EditorElement {
                         .unzip();
 
                     let mut inline_diagnostics = self.layout_inline_diagnostics(
+                        diagnostics_by_row,
                         &line_layouts,
                         &crease_trailers,
                         &row_block_types,
@@ -9769,8 +9820,8 @@ impl Element for EditorElement {
                         scroll_position,
                         scroll_pixel_position,
                         edit_prediction_popover_origin,
+                        text_hitbox.bounds.right(),
                         start_row,
-                        end_row,
                         line_height,
                         em_width,
                         style,
@@ -13925,6 +13976,78 @@ mod tests {
                     .text
                     .as_ref()),
             Some("1")
+        );
+    }
+
+    #[gpui::test]
+    fn test_lines_with_diagnostics_are_tinted_by_severity(cx: &mut TestAppContext) {
+        init_test(cx, |_| {});
+        cx.update(|cx| {
+            settings::SettingsStore::update_global(cx, |store, cx| {
+                store.update_user_settings(cx, |settings| {
+                    let diagnostics = settings.diagnostics.get_or_insert_default();
+                    diagnostics.inline.get_or_insert_default().enabled = Some(true);
+                });
+            });
+        });
+        let buffer = cx.new(|cx| {
+            let mut buffer =
+                Buffer::local("let a = 1;\nlet b = oops + nope;\nlet c = 3;\nlet d;\n", cx);
+            let entry = |row, start, end, severity, message: &str, group_id| {
+                DiagnosticEntry::new(
+                    PointUtf16::new(row, start)..PointUtf16::new(row, end),
+                    Diagnostic {
+                        severity,
+                        message: message.into(),
+                        group_id,
+                        is_primary: true,
+                        ..Diagnostic::default()
+                    },
+                )
+            };
+            let diagnostics = DiagnosticSet::new(
+                [
+                    entry(1, 8, 12, ERROR, "Cannot find name 'oops'.", 0),
+                    entry(1, 15, 19, ERROR, "Cannot find name 'nope'.", 1),
+                    entry(
+                        3,
+                        4,
+                        5,
+                        DiagnosticSeverity::WARNING,
+                        "'d' is never used.",
+                        2,
+                    ),
+                ],
+                &buffer.snapshot(),
+            );
+            buffer.update_diagnostics(lsp::LanguageServerId(0), diagnostics, cx);
+            buffer
+        });
+        let buffer = cx.new(|cx| MultiBuffer::singleton(buffer, cx));
+        let window =
+            cx.add_window(|window, cx| Editor::new(EditorMode::full(), buffer, None, window, cx));
+        let cx = &mut VisualTestContext::from_window(*window, cx);
+        let editor = window.root(cx).unwrap();
+        editor.update_in(cx, |editor, window, cx| {
+            editor.refresh_inline_diagnostics(false, window, cx)
+        });
+        cx.run_until_parked();
+        let style = editor.update(cx, |editor, cx| editor.style(cx).clone());
+
+        let (_, state) = cx.draw(point(px(0.), px(0.)), size(px(800.), px(400.)), |_, _| {
+            EditorElement::new(&editor, style)
+        });
+
+        let error = cx.update(|_, cx| Color::Error.color(cx).opacity(0.1));
+        let warning = cx.update(|_, cx| Color::Warning.color(cx).opacity(0.1));
+        let tints: Vec<_> = state
+            .highlighted_rows
+            .iter()
+            .map(|(row, highlight)| (row.0, highlight.background))
+            .collect();
+        assert_eq!(
+            tints,
+            [(1, solid_background(error)), (3, solid_background(warning))]
         );
     }
 
