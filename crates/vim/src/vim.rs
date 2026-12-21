@@ -37,6 +37,7 @@ use gpui::{
 use insert::{NormalBefore, TemporaryNormal};
 use language::{CursorShape, Point, Selection, SelectionGoal, TransactionId};
 pub use mode_indicator::ModeIndicator;
+pub use state::Mode;
 use motion::Motion;
 use multi_buffer::ToPoint as _;
 use normal::search::SearchSubmit;
@@ -49,7 +50,7 @@ pub use settings::{
     ModeContent, Settings, SettingsStore, UseSystemClipboard, update_settings_file,
 };
 use state::{
-    HelixJumpBehaviour, HelixJumpLabel, Mode, Operator, RecordedSelection, SearchState, VimGlobals,
+    HelixJumpBehaviour, HelixJumpLabel, Operator, RecordedSelection, SearchState, VimGlobals,
 };
 use std::{mem, ops::Range, sync::Arc};
 use surrounds::SurroundsType;
@@ -506,6 +507,20 @@ impl editor::Addon for VimAddon {
 
     fn to_any(&self) -> &dyn std::any::Any {
         self
+    }
+}
+
+/// The mode of an editor, or `None` when Vim does not drive it.
+pub fn editor_mode(editor: &Editor, cx: &App) -> Option<Mode> {
+    let addon = editor.addon::<VimAddon>()?;
+    Some(addon.entity.read(cx).mode)
+}
+
+/// Switches an editor to a mode, keeping its selections.
+pub fn set_editor_mode(editor: &Entity<Editor>, mode: Mode, window: &mut Window, cx: &mut App) {
+    let vim = editor.read(cx).addon::<VimAddon>().map(|addon| addon.entity.clone());
+    if let Some(vim) = vim {
+        vim.update(cx, |vim, cx| vim.switch_mode(mode, true, window, cx));
     }
 }
 
