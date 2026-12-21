@@ -9,7 +9,6 @@ use editor::{
 use gpui::{Context, Window, actions};
 use language::{Point, Selection, SelectionGoal};
 use multi_buffer::MultiBufferRow;
-use search::BufferSearchBar;
 use text::TransactionId;
 use util::ResultExt;
 use workspace::searchable::Direction;
@@ -861,7 +860,7 @@ impl Vim {
     ) {
         Vim::take_forced_motion(cx);
         let count = Vim::take_count(cx).unwrap_or(1);
-        let Some(pane) = self.pane(window, cx) else {
+        let Some(search_bar) = self.search_bar(window, cx) else {
             return;
         };
         let vim_is_normal = self.mode == Mode::Normal;
@@ -872,18 +871,13 @@ impl Vim {
             editor.set_collapse_matches(false);
         });
         if vim_is_normal {
-            pane.update(cx, |pane, cx| {
-                if let Some(search_bar) = pane.toolbar().read(cx).item_of_type::<BufferSearchBar>()
-                {
-                    search_bar.update(cx, |search_bar, cx| {
-                        if !search_bar.has_active_match() || !search_bar.show(window, cx) {
-                            return;
-                        }
-                        // without update_match_index there is a bug when the cursor is before the first match
-                        search_bar.update_match_index(window, cx);
-                        search_bar.select_match(direction.opposite(), 1, window, cx);
-                    });
+            search_bar.update(cx, |search_bar, cx| {
+                if !search_bar.has_active_match() || !search_bar.show(window, cx) {
+                    return;
                 }
+                // without update_match_index there is a bug when the cursor is before the first match
+                search_bar.update_match_index(window, cx);
+                search_bar.select_match(direction.opposite(), 1, window, cx);
             });
         }
         self.update_editor(cx, |_, editor, cx| {
@@ -894,15 +888,10 @@ impl Vim {
             end_selection = latest.end;
         });
 
-        let mut match_exists = false;
-        pane.update(cx, |pane, cx| {
-            if let Some(search_bar) = pane.toolbar().read(cx).item_of_type::<BufferSearchBar>() {
-                search_bar.update(cx, |search_bar, cx| {
-                    search_bar.update_match_index(window, cx);
-                    search_bar.select_match(direction, count, window, cx);
-                    match_exists = search_bar.match_exists(window, cx);
-                });
-            }
+        let match_exists = search_bar.update(cx, |search_bar, cx| {
+            search_bar.update_match_index(window, cx);
+            search_bar.select_match(direction, count, window, cx);
+            search_bar.match_exists(window, cx)
         });
         if !match_exists {
             self.update_editor(cx, |_, editor, _| {

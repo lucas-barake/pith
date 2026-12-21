@@ -432,12 +432,14 @@ pub fn init(cx: &mut App) {
             let vim = Vim::pane_with_focus(workspace, window, cx)
                 .and_then(|pane| pane.read(cx).active_item())
                 .and_then(|item| item.act_as::<Editor>(cx))
-                .and_then(|editor| editor.read(cx).addon::<VimAddon>().cloned());
+                .and_then(|editor| editor.read(cx).addon::<VimAddon>().cloned())
+                .map(|addon| addon.entity)
+                .or_else(|| Vim::searching_outside_panes(window, cx));
             let Some(vim) = vim else {
                 cx.propagate();
                 return;
             };
-            vim.entity.update(cx, |vim, cx| {
+            vim.update(cx, |vim, cx| {
                 if !vim.search.cmd_f_search {
                     cx.defer_in(window, |vim, window, cx| vim.search_submit(window, cx))
                 } else {
@@ -505,6 +507,15 @@ impl editor::Addon for VimAddon {
         self.entity.read(cx).extend_key_context(key_context, cx)
     }
 
+    fn to_any(&self) -> &dyn std::any::Any {
+        self
+    }
+}
+
+/// Gives an editor that is not in a pane a search bar for `/`, `n`, `*` and `:s` to use.
+pub struct SearchBarAddon(pub WeakEntity<BufferSearchBar>);
+
+impl editor::Addon for SearchBarAddon {
     fn to_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -1080,6 +1091,32 @@ impl Vim {
         Self::pane_with_focus(workspace.read(cx), window, cx)
     }
 
+    /// The search bar of the editor, or else the one of the pane it is in.
+    pub(crate) fn search_bar(
+        &self,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<Entity<BufferSearchBar>> {
+        if let Some(search_bar) = self.own_search_bar(cx) {
+            return Some(search_bar);
+        }
+        let pane = self.pane(window, cx)?;
+        pane.read(cx).toolbar().read(cx).item_of_type()
+    }
+
+    fn own_search_bar(&self, cx: &App) -> Option<Entity<BufferSearchBar>> {
+        let editor = self.editor()?;
+        editor.read(cx).addon::<SearchBarAddon>()?.0.upgrade()
+    }
+
+    /// The editor whose own search bar is being typed in.
+    fn searching_outside_panes(window: &Window, cx: &mut App) -> Option<Entity<Vim>> {
+        let vim = Vim::globals(cx).focused_vim()?;
+        let search_bar = vim.read(cx).own_search_bar(cx)?;
+        let focus_handle = search_bar.focus_handle(cx);
+        focus_handle.is_focused(window).then_some(vim)
+    }
+
     fn pane_with_focus(workspace: &Workspace, window: &Window, cx: &App) -> Option<Entity<Pane>> {
         let pane = workspace.focused_pane(window, cx);
         // `focused_pane` falls back to the center pane when a dock panel
@@ -1586,16 +1623,11 @@ impl Vim {
         // the user has explicitly navigated away - clear prior_selections so we
         // don't restore to the old position if they later dismiss the search.
         if !self.search.prior_selections.is_empty() {
-            if let Some(pane) = self.pane(window, cx) {
-                let search_still_open = pane
-                    .read(cx)
-                    .toolbar()
-                    .read(cx)
-                    .item_of_type::<BufferSearchBar>()
-                    .is_some_and(|bar| !bar.read(cx).is_dismissed());
-                if search_still_open {
-                    self.search.prior_selections.clear();
-                }
+            let search_still_open = self
+                .search_bar(window, cx)
+                .is_some_and(|bar| !bar.read(cx).is_dismissed());
+            if search_still_open {
+                self.search.prior_selections.clear();
             }
         }
 

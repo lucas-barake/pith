@@ -2,7 +2,7 @@ use editor::{Editor, EditorSettings, MultiBufferOffset, SelectionEffects};
 use gpui::{Action, Context, TaskExt, Window, actions};
 use language::{CharKind, Point};
 use schemars::JsonSchema;
-use search::{BufferSearchBar, SearchOptions, buffer_search};
+use search::{SearchOptions, buffer_search};
 use serde::Deserialize;
 use settings::Settings;
 use std::{iter::Peekable, str::Chars};
@@ -214,7 +214,7 @@ impl Vim {
     }
 
     fn search(&mut self, action: &Search, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pane) = self.pane(window, cx) else {
+        let Some(search_bar) = self.search_bar(window, cx) else {
             return;
         };
         let direction = if action.backwards {
@@ -225,15 +225,6 @@ impl Vim {
         let count = Vim::take_count(cx).unwrap_or(1);
         Vim::take_forced_motion(cx);
         let prior_selections = self.editor_selections(window, cx);
-
-        let Some(search_bar) = pane
-            .read(cx)
-            .toolbar()
-            .read(cx)
-            .item_of_type::<BufferSearchBar>()
-        else {
-            return;
-        };
 
         let shown = search_bar.update(cx, |search_bar, cx| {
             if !search_bar.show(window, cx) {
@@ -305,44 +296,39 @@ impl Vim {
 
     pub fn search_submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.store_visual_marks(window, cx);
-        let Some(pane) = self.pane(window, cx) else {
+        let Some(search_bar) = self.search_bar(window, cx) else {
             return;
         };
         let new_selections = self.editor_selections(window, cx);
-        let result = pane.update(cx, |pane, cx| {
-            let search_bar = pane.toolbar().read(cx).item_of_type::<BufferSearchBar>()?;
+        let result = search_bar.update(cx, |search_bar, cx| {
             if self.search.helix_select {
-                search_bar.update(cx, |search_bar, cx| {
-                    search_bar.select_all_matches(&Default::default(), window, cx)
-                });
+                search_bar.select_all_matches(&Default::default(), window, cx);
                 return None;
             }
-            search_bar.update(cx, |search_bar, cx| {
-                let mut count = self.search.count;
-                let direction = self.search.direction;
-                search_bar.has_active_match();
-                let new_head = new_selections.last()?.start;
-                let is_different_head = self
-                    .search
-                    .prior_selections
-                    .last()
-                    .is_none_or(|range| range.start != new_head);
+            let mut count = self.search.count;
+            let direction = self.search.direction;
+            search_bar.has_active_match();
+            let new_head = new_selections.last()?.start;
+            let is_different_head = self
+                .search
+                .prior_selections
+                .last()
+                .is_none_or(|range| range.start != new_head);
 
-                if is_different_head {
-                    count = count.saturating_sub(1)
-                }
-                self.search.count = 1;
-                search_bar.select_match(direction, count, window, cx);
-                search_bar.focus_editor(&Default::default(), window, cx);
+            if is_different_head {
+                count = count.saturating_sub(1)
+            }
+            self.search.count = 1;
+            search_bar.select_match(direction, count, window, cx);
+            search_bar.focus_editor(&Default::default(), window, cx);
 
-                let prior_selections = std::mem::take(&mut self.search.prior_selections);
-                let prior_mode = self.search.prior_mode;
-                let prior_operator = self.search.prior_operator.take();
+            let prior_selections = std::mem::take(&mut self.search.prior_selections);
+            let prior_mode = self.search.prior_mode;
+            let prior_operator = self.search.prior_operator.take();
 
-                let query = search_bar.query(cx).into();
-                Vim::globals(cx).registers.insert('/', query);
-                Some((prior_selections, prior_mode, prior_operator))
-            })
+            let query = search_bar.query(cx).into();
+            Vim::globals(cx).registers.insert('/', query);
+            Some((prior_selections, prior_mode, prior_operator))
         });
 
         let Some((mut prior_selections, prior_mode, prior_operator)) = result else {
@@ -384,7 +370,7 @@ impl Vim {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(pane) = self.pane(window, cx) else {
+        let Some(search_bar) = self.search_bar(window, cx) else {
             return;
         };
         let count = Vim::take_count(cx).unwrap_or(1);
@@ -400,17 +386,12 @@ impl Vim {
 
         let prior_selections = self.editor_selections(window, cx);
 
-        let success = pane.update(cx, |pane, cx| {
-            let Some(search_bar) = pane.toolbar().read(cx).item_of_type::<BufferSearchBar>() else {
+        let success = search_bar.update(cx, |search_bar, cx| {
+            if !search_bar.has_active_match() || !search_bar.show(window, cx) {
                 return false;
-            };
-            search_bar.update(cx, |search_bar, cx| {
-                if !search_bar.has_active_match() || !search_bar.show(window, cx) {
-                    return false;
-                }
-                search_bar.select_match(direction, count, window, cx);
-                true
-            })
+            }
+            search_bar.select_match(direction, count, window, cx);
+            true
         });
         if !success {
             return;
@@ -437,7 +418,7 @@ impl Vim {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(pane) = self.pane(window, cx) else {
+        let Some(search_bar) = self.search_bar(window, cx) else {
             return;
         };
         let count = Vim::take_count(cx).unwrap_or(1);
@@ -527,67 +508,62 @@ impl Vim {
             })
             .flatten();
 
-        let searched = pane.update(cx, |pane, cx| {
-            self.search.direction = direction;
-            let Some(search_bar) = pane.toolbar().read(cx).item_of_type::<BufferSearchBar>() else {
-                return false;
-            };
-            let search = search_bar.update(cx, |search_bar, cx| {
-                let mut options = SearchOptions::NONE;
-                if case_sensitive {
-                    options |= SearchOptions::CASE_SENSITIVE;
-                }
-                if regex {
-                    options |= SearchOptions::REGEX;
-                }
-                if whole_word {
-                    options |= SearchOptions::WHOLE_WORD;
-                }
-                if !search_bar.show(window, cx) {
-                    return None;
-                }
-                let Some(query) = query.or_else(|| {
-                    search_bar.query_suggestion(
-                        Some(settings::SeedQuerySetting::Selection),
-                        window,
-                        cx,
-                    )
-                }) else {
-                    drop(search_bar.search("", None, false, window, cx));
-                    return None;
-                };
-
-                let query = regex::escape(&query);
-                Some(search_bar.search(&query, Some(options), true, window, cx))
-            });
-
-            let Some(search) = search else { return false };
-
-            if move_cursor {
-                let search_bar = search_bar.downgrade();
-                cx.spawn_in(window, async move |_, cx| {
-                    search.await?;
-                    search_bar.update_in(cx, |search_bar, window, cx| {
-                        search_bar.select_match(direction, count, window, cx);
-
-                        vim.update(cx, |vim, cx| {
-                            let new_selections = vim.editor_selections(window, cx);
-                            vim.search_motion(
-                                Motion::ZedSearchResult {
-                                    prior_selections,
-                                    new_selections,
-                                },
-                                window,
-                                cx,
-                            )
-                        });
-                    })?;
-                    anyhow::Ok(())
-                })
-                .detach_and_log_err(cx);
+        self.search.direction = direction;
+        let search = search_bar.update(cx, |search_bar, cx| {
+            let mut options = SearchOptions::NONE;
+            if case_sensitive {
+                options |= SearchOptions::CASE_SENSITIVE;
             }
-            true
+            if regex {
+                options |= SearchOptions::REGEX;
+            }
+            if whole_word {
+                options |= SearchOptions::WHOLE_WORD;
+            }
+            if !search_bar.show(window, cx) {
+                return None;
+            }
+            let Some(query) = query.or_else(|| {
+                search_bar.query_suggestion(
+                    Some(settings::SeedQuerySetting::Selection),
+                    window,
+                    cx,
+                )
+            }) else {
+                drop(search_bar.search("", None, false, window, cx));
+                return None;
+            };
+
+            let query = regex::escape(&query);
+            Some(search_bar.search(&query, Some(options), true, window, cx))
         });
+
+        let searched = search.is_some();
+        if let Some(search) = search
+            && move_cursor
+        {
+            let search_bar = search_bar.downgrade();
+            cx.spawn_in(window, async move |_, cx| {
+                search.await?;
+                search_bar.update_in(cx, |search_bar, window, cx| {
+                    search_bar.select_match(direction, count, window, cx);
+
+                    vim.update(cx, |vim, cx| {
+                        let new_selections = vim.editor_selections(window, cx);
+                        vim.search_motion(
+                            Motion::ZedSearchResult {
+                                prior_selections,
+                                new_selections,
+                            },
+                            window,
+                            cx,
+                        )
+                    });
+                })?;
+                anyhow::Ok(())
+            })
+            .detach_and_log_err(cx);
+        }
         if !searched {
             self.clear_operator(window, cx)
         }
@@ -598,47 +574,43 @@ impl Vim {
     }
 
     fn find_command(&mut self, action: &FindCommand, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(pane) = self.pane(window, cx) else {
+        let Some(search_bar) = self.search_bar(window, cx) else {
             return;
         };
-        pane.update(cx, |pane, cx| {
-            if let Some(search_bar) = pane.toolbar().read(cx).item_of_type::<BufferSearchBar>() {
-                let search = search_bar.update(cx, |search_bar, cx| {
-                    if !search_bar.show(window, cx) {
-                        return None;
-                    }
-                    let mut query = action.query.clone();
-                    if query.is_empty() {
-                        query = search_bar.query(cx);
-                    };
-
-                    let mut options = SearchOptions::REGEX | SearchOptions::CASE_SENSITIVE;
-                    if search_bar.should_use_smartcase_search(cx) {
-                        options.set(
-                            SearchOptions::CASE_SENSITIVE,
-                            search_bar.is_contains_uppercase(&query),
-                        );
-                    }
-
-                    Some(search_bar.search(&query, Some(options), true, window, cx))
-                });
-                let Some(search) = search else { return };
-                let search_bar = search_bar.downgrade();
-                let direction = if action.backwards {
-                    Direction::Prev
-                } else {
-                    Direction::Next
-                };
-                cx.spawn_in(window, async move |_, cx| {
-                    search.await?;
-                    search_bar.update_in(cx, |search_bar, window, cx| {
-                        search_bar.select_match(direction, 1, window, cx)
-                    })?;
-                    anyhow::Ok(())
-                })
-                .detach_and_log_err(cx);
+        let search = search_bar.update(cx, |search_bar, cx| {
+            if !search_bar.show(window, cx) {
+                return None;
             }
+            let mut query = action.query.clone();
+            if query.is_empty() {
+                query = search_bar.query(cx);
+            };
+
+            let mut options = SearchOptions::REGEX | SearchOptions::CASE_SENSITIVE;
+            if search_bar.should_use_smartcase_search(cx) {
+                options.set(
+                    SearchOptions::CASE_SENSITIVE,
+                    search_bar.is_contains_uppercase(&query),
+                );
+            }
+
+            Some(search_bar.search(&query, Some(options), true, window, cx))
+        });
+        let Some(search) = search else { return };
+        let search_bar = search_bar.downgrade();
+        let direction = if action.backwards {
+            Direction::Prev
+        } else {
+            Direction::Next
+        };
+        cx.spawn_in(window, async move |_, cx| {
+            search.await?;
+            search_bar.update_in(cx, |search_bar, window, cx| {
+                search_bar.select_match(direction, 1, window, cx)
+            })?;
+            anyhow::Ok(())
         })
+        .detach_and_log_err(cx);
     }
 
     fn replace_command(
@@ -648,8 +620,8 @@ impl Vim {
         cx: &mut Context<Self>,
     ) {
         let replacement = action.replacement.clone();
-        let Some(((pane, workspace), editor)) = self
-            .pane(window, cx)
+        let Some(((search_bar, workspace), editor)) = self
+            .search_bar(window, cx)
             .zip(self.workspace(window, cx))
             .zip(self.editor())
         else {
@@ -669,11 +641,6 @@ impl Vim {
                 result.notify_err(workspace, cx);
             })
         }
-        let Some(search_bar) = pane.update(cx, |pane, cx| {
-            pane.toolbar().read(cx).item_of_type::<BufferSearchBar>()
-        }) else {
-            return;
-        };
         let mut options = SearchOptions::REGEX;
         let search = search_bar.update(cx, |search_bar, cx| {
             if !search_bar.show(window, cx) {

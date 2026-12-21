@@ -14,7 +14,7 @@ use gpui::actions;
 use gpui::{App, Context, Font, Hsla, Pixels, TaskExt, Window, WindowTextSystem};
 use language::{CharClassifier, CharKind, Point, Selection};
 use multi_buffer::MultiBufferSnapshot;
-use search::{BufferSearchBar, SearchOptions};
+use search::SearchOptions;
 use settings::Settings;
 use text::{Bias, LineEnding, SelectionGoal};
 use theme::ActiveTheme as _;
@@ -672,54 +672,50 @@ impl Vim {
         cx: &mut Context<Self>,
     ) {
         Vim::take_forced_motion(cx);
-        let Some(pane) = self.pane(window, cx) else {
+        let Some(search_bar) = self.search_bar(window, cx) else {
             return;
         };
         let prior_selections = self.editor_selections(window, cx);
-        pane.update(cx, |pane, cx| {
-            if let Some(search_bar) = pane.toolbar().read(cx).item_of_type::<BufferSearchBar>() {
-                search_bar.update(cx, |search_bar, cx| {
-                    if !search_bar.show(window, cx) {
-                        return;
-                    }
+        search_bar.update(cx, |search_bar, cx| {
+            if !search_bar.show(window, cx) {
+                return;
+            }
 
-                    search_bar.select_query(window, cx);
-                    cx.focus_self(window);
+            search_bar.select_query(window, cx);
+            cx.focus_self(window);
 
-                    search_bar.set_replacement(None, cx);
-                    let mut options = SearchOptions::NONE;
-                    options |= SearchOptions::REGEX;
-                    if EditorSettings::get_global(cx).search.case_sensitive {
-                        options |= SearchOptions::CASE_SENSITIVE;
-                    }
-                    search_bar.set_search_options(options, cx);
-                    if let Some(search) = search_bar.set_search_within_selection(
-                        Some(FilteredSearchRange::Selection),
-                        window,
-                        cx,
-                    ) {
-                        cx.spawn_in(window, async move |search_bar, cx| {
-                            if search.await.is_ok() {
-                                search_bar.update_in(cx, |search_bar, window, cx| {
-                                    search_bar.activate_current_match(window, cx)
-                                })
-                            } else {
-                                Ok(())
-                            }
+            search_bar.set_replacement(None, cx);
+            let mut options = SearchOptions::NONE;
+            options |= SearchOptions::REGEX;
+            if EditorSettings::get_global(cx).search.case_sensitive {
+                options |= SearchOptions::CASE_SENSITIVE;
+            }
+            search_bar.set_search_options(options, cx);
+            if let Some(search) = search_bar.set_search_within_selection(
+                Some(FilteredSearchRange::Selection),
+                window,
+                cx,
+            ) {
+                cx.spawn_in(window, async move |search_bar, cx| {
+                    if search.await.is_ok() {
+                        search_bar.update_in(cx, |search_bar, window, cx| {
+                            search_bar.activate_current_match(window, cx)
                         })
-                        .detach_and_log_err(cx);
+                    } else {
+                        Ok(())
                     }
-                    self.search = SearchState {
-                        direction: searchable::Direction::Next,
-                        count: 1,
-                        cmd_f_search: false,
-                        prior_selections,
-                        prior_operator: self.operator_stack.last().cloned(),
-                        prior_mode: self.mode,
-                        helix_select: true,
-                        _dismiss_subscription: None,
-                    }
-                });
+                })
+                .detach_and_log_err(cx);
+            }
+            self.search = SearchState {
+                direction: searchable::Direction::Next,
+                count: 1,
+                cmd_f_search: false,
+                prior_selections,
+                prior_operator: self.operator_stack.last().cloned(),
+                prior_mode: self.mode,
+                helix_select: true,
+                _dismiss_subscription: None,
             }
         });
         self.start_recording(cx);
@@ -1153,24 +1149,19 @@ impl Vim {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(pane) = self.pane(window, cx) else {
+        let Some(search_bar) = self.search_bar(window, cx) else {
             return;
         };
         let count = Vim::take_count(cx).unwrap_or(1);
         Vim::take_forced_motion(cx);
         let prior_selections = self.editor_selections(window, cx);
 
-        let success = pane.update(cx, |pane, cx| {
-            let Some(search_bar) = pane.toolbar().read(cx).item_of_type::<BufferSearchBar>() else {
+        let success = search_bar.update(cx, |search_bar, cx| {
+            if !search_bar.has_active_match() || !search_bar.show(window, cx) {
                 return false;
-            };
-            search_bar.update(cx, |search_bar, cx| {
-                if !search_bar.has_active_match() || !search_bar.show(window, cx) {
-                    return false;
-                }
-                search_bar.select_match(direction, count, window, cx);
-                true
-            })
+            }
+            search_bar.select_match(direction, count, window, cx);
+            true
         });
 
         if !success {
