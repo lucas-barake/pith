@@ -117,10 +117,6 @@ fn get_open_folders(workspace: &Workspace, cx: &App) -> Vec<OpenFolderEntry> {
     let connection_options = project.remote_connection_options(cx);
     let visible_worktrees: Vec<_> = project.visible_worktrees(cx).collect();
 
-    if visible_worktrees.len() <= 1 {
-        return Vec::new();
-    }
-
     let active_worktree_id = if let Some(repo) = project.active_repository(cx) {
         let repo = repo.read(cx);
         let repo_path = &repo.work_directory_abs_path;
@@ -700,7 +696,9 @@ impl RecentProjects {
             let ix = picker.delegate.selected_index;
 
             match picker.delegate.filtered_entries.get(ix) {
-                Some(ProjectPickerEntry::OpenFolder { index, .. }) => {
+                Some(ProjectPickerEntry::OpenFolder { index, .. })
+                    if picker.delegate.open_folders.len() > 1 =>
+                {
                     if let Some(worktree_id) = picker
                         .delegate
                         .open_folders
@@ -854,7 +852,7 @@ impl PickerDelegate for RecentProjectsDelegate {
     }
 
     fn placeholder_text(&self, _window: &mut Window, _cx: &mut App) -> Arc<str> {
-        "Search projects…".into()
+        "Switch to a project…".into()
     }
 
     fn match_count(&self) -> usize {
@@ -949,7 +947,8 @@ impl PickerDelegate for RecentProjectsDelegate {
 
         let mut entries = Vec::new();
 
-        if !self.open_folders.is_empty() {
+        // A single folder is listed under "This Window" when the window knows its projects.
+        if self.open_folders.len() > 1 || self.window_project_groups.is_empty() {
             let matched_folders: Vec<_> = if is_empty_query {
                 (0..self.open_folders.len())
                     .map(|i| (i, Vec::new()))
@@ -962,7 +961,12 @@ impl PickerDelegate for RecentProjectsDelegate {
             };
 
             if !matched_folders.is_empty() {
-                entries.push(ProjectPickerEntry::Header("Current Folders".into()));
+                let title = if self.open_folders.len() > 1 {
+                    "Current Folders"
+                } else {
+                    "Current Project"
+                };
+                entries.push(ProjectPickerEntry::Header(title.into()));
                 for (index, positions) in matched_folders {
                     entries.push(ProjectPickerEntry::OpenFolder { index, positions });
                 }
@@ -1024,10 +1028,18 @@ impl PickerDelegate for RecentProjectsDelegate {
         self.filtered_entries = entries;
 
         if self.snap_selection_to_first_non_header_match {
+            let is_project =
+                |entry: &ProjectPickerEntry| !matches!(entry, ProjectPickerEntry::Header(_));
+            let is_other_project = |entry: &ProjectPickerEntry| {
+                is_project(entry)
+                    && !(self.open_folders.len() == 1
+                        && matches!(entry, ProjectPickerEntry::OpenFolder { .. }))
+            };
             self.selected_index = self
                 .filtered_entries
                 .iter()
-                .position(|e| !matches!(e, ProjectPickerEntry::Header(_)))
+                .position(is_other_project)
+                .or_else(|| self.filtered_entries.iter().position(is_project))
                 .unwrap_or(0);
         }
         self.snap_selection_to_first_non_header_match = true;
@@ -1157,7 +1169,8 @@ impl PickerDelegate for RecentProjectsDelegate {
                 let is_active = folder.is_active;
                 let worktree_id = folder.worktree_id;
                 let positions = positions.clone();
-                let show_path = self.style == ProjectPickerStyle::Modal;
+                let is_only_folder = self.open_folders.len() == 1;
+                let show_path = self.style == ProjectPickerStyle::Modal || is_only_folder;
 
                 let secondary_actions = h_flex()
                     .gap_1()
@@ -1223,7 +1236,7 @@ impl PickerDelegate for RecentProjectsDelegate {
                                                             .truncate(),
                                                     )
                                                 })
-                                                .when(is_active, |this| {
+                                                .when(is_active || is_only_folder, |this| {
                                                     this.child(
                                                         Icon::new(IconName::Check)
                                                             .size(IconSize::Small)
@@ -1254,8 +1267,9 @@ impl PickerDelegate for RecentProjectsDelegate {
                                     })
                                 }),
                         )
-                        .end_slot(secondary_actions)
-                        .show_end_slot_on_hover()
+                        .when(!is_only_folder, |this| {
+                            this.end_slot(secondary_actions).show_end_slot_on_hover()
+                        })
                         .into_any_element(),
                 )
             }
@@ -1687,7 +1701,7 @@ impl PickerDelegate for RecentProjectsDelegate {
             };
 
         let secondary_footer_actions: Option<AnyElement> = match selected_entry {
-            Some(ProjectPickerEntry::OpenFolder { .. }) => Some(
+            Some(ProjectPickerEntry::OpenFolder { .. }) if self.open_folders.len() > 1 => Some(
                 Button::new("remove_selected", "Remove Folder")
                     .key_binding(KeyBinding::for_action_in(
                         &RemoveSelected,
@@ -2385,7 +2399,8 @@ impl RecentProjectsDelegate {
     }
 
     fn is_open_folder(&self, workspace: &RecentWorkspace) -> bool {
-        if self.open_folders.is_empty() {
+        // A recent project with more folders than the open one is still a different project.
+        if self.open_folders.len() == 1 && workspace.paths.paths().len() > 1 {
             return false;
         }
 
@@ -2641,6 +2656,77 @@ mod tests {
             icon_for_project_group(&delegate.window_project_groups[1]),
             IconName::Server
         );
+    }
+
+    #[gpui::test]
+    async fn test_current_project_is_listed_but_not_preselected(cx: &mut TestAppContext) {
+        let app_state = init_test(cx);
+        app_state
+            .fs
+            .as_fake()
+            .insert_tree(path!("/config"), json!({ "main.ts": "" }))
+            .await;
+        let project =
+            project::Project::test(app_state.fs.clone(), [path!("/config").as_ref()], cx).await;
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| Workspace::test_new(project, window, cx));
+        let folders = workspace.read_with(cx, |workspace, cx| get_open_folders(workspace, cx));
+
+        let config = PathBuf::from(path!("/config"));
+        let mut same_project = recent_workspace(1);
+        same_project.paths = PathList::new(std::slice::from_ref(&config));
+        let mut with_another_folder = recent_workspace(2);
+        with_another_folder.paths = PathList::new(&[config, PathBuf::from(path!("/other"))]);
+
+        let picker = cx.update(|window, cx| {
+            cx.new(|cx| {
+                let mut delegate = RecentProjectsDelegate::new(
+                    workspace.downgrade(),
+                    false,
+                    cx.focus_handle(),
+                    folders,
+                    Vec::new(),
+                    ProjectPickerStyle::Popover,
+                );
+                delegate.set_workspaces(vec![same_project, with_another_folder]);
+                Picker::list(delegate, window, cx)
+            })
+        });
+        picker.update_in(cx, |picker, window, cx| {
+            picker.update_matches(String::new(), window, cx)
+        });
+        cx.run_until_parked();
+
+        picker.read_with(cx, |picker, _| {
+            let delegate = &picker.delegate;
+            let entries: Vec<String> = delegate
+                .filtered_entries
+                .iter()
+                .map(|entry| match entry {
+                    ProjectPickerEntry::Header(title) => format!("# {title}"),
+                    ProjectPickerEntry::OpenFolder { index, .. } => {
+                        delegate.open_folders[*index].name.to_string()
+                    }
+                    ProjectPickerEntry::ProjectGroup(_) => "group".into(),
+                    ProjectPickerEntry::RecentProject(hit) => {
+                        format!("recent {}", hit.candidate_id)
+                    }
+                })
+                .collect();
+            assert_eq!(
+                entries,
+                [
+                    "# Current Project",
+                    "config",
+                    "# Recent Projects",
+                    "recent 1"
+                ]
+            );
+            assert_eq!(
+                delegate.selected_index, 3,
+                "Enter should switch to another project"
+            );
+        });
     }
 
     #[gpui::test]
@@ -3032,6 +3118,7 @@ mod tests {
 
     fn init_test(cx: &mut TestAppContext) -> Arc<AppState> {
         cx.update(|cx| {
+            cx.set_global(db::AppDatabase::test_new());
             let state = AppState::test(cx);
             crate::init(cx);
             editor::init(cx);
