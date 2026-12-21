@@ -7,6 +7,7 @@ pub(crate) mod move_to_applications;
 mod open_listener;
 mod open_url_modal;
 mod quick_action_bar;
+mod record_mode;
 pub mod remote_debug;
 pub mod telemetry_log;
 #[cfg(target_os = "windows")]
@@ -580,6 +581,7 @@ pub fn initialize_workspace(app_state: Arc<AppState>, cx: &mut App) {
         let panels_task = initialize_panels(window, cx);
         workspace.set_panels_task(panels_task);
         register_actions(app_state.clone(), workspace, window, cx);
+        record_mode::register(workspace, window, cx);
 
         if !workspace.has_active_modal(window, cx) {
             workspace.focus_handle(cx).focus(window, cx);
@@ -2630,7 +2632,7 @@ pub(crate) fn eager_load_active_theme_and_icon_theme(fs: Arc<dyn Fs>, cx: &mut A
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use futures::FutureExt as _;
     use super::*;
     use assets::Assets;

@@ -38,6 +38,8 @@ pub struct ChangeKeybinding {
 actions!(
     zed,
     [
+        /// Makes code and the rest of the interface larger for screen recordings, and back.
+        ToggleRecordMode,
         /// Opens the settings editor.
         #[action(deprecated_aliases = ["zed_actions::OpenSettingsEditor"])]
         OpenSettings,

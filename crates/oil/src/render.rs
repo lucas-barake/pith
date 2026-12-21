@@ -20,7 +20,7 @@ use crate::{
     Refresh, Rename, Select, SelectSplitDown, SelectSplitRight, ToggleHidden, Trash,
 };
 
-const ICON_COLUMN: f32 = 40.;
+const ICON_COLUMN: Rems = rems(2.5);
 
 /// Entries on their way to another folder.
 #[derive(Clone)]
@@ -293,7 +293,7 @@ impl Oil {
                 .justify_between()
                 .child(
                     h_flex()
-                        .w(px(ICON_COLUMN - 6.))
+                        .w(rems(2.125))
                         .h_full()
                         .flex_none()
                         .justify_center()
@@ -429,7 +429,7 @@ impl Oil {
                     }))
                     .child(
                         h_flex()
-                            .w(px(ICON_COLUMN - 6.))
+                            .w(rems(2.125))
                             .flex_none()
                             .justify_center()
                             .children(entry_icon(&to, is_dir, cx).map(|icon| {
@@ -700,7 +700,7 @@ impl Render for Oil {
                 .child(
                     div()
                         .size_full()
-                        .pl(px(ICON_COLUMN))
+                        .pl(ICON_COLUMN)
                         .pr_2()
                         .child(view.editor.clone()),
                 )
@@ -725,8 +725,8 @@ impl Render for Oil {
             .right_2()
             .bottom_2()
             .w(relative(0.4))
-            .min_w(px(300.))
-            .max_w(px(480.))
+            .min_w(rems_from_px(300_f32))
+            .max_w(rems_from_px(480_f32))
             .occlude()
             .elevation_3(cx)
             .bg(cx.theme().colors().editor_background)
