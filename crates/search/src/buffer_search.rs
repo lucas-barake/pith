@@ -45,8 +45,8 @@ use workspace::{
     },
 };
 
-pub use registrar::register_pane_search_actions;
-use registrar::{ForDeployed, ForDismissed, SearchActionsRegistrar};
+use registrar::{ForDeployed, ForDismissed};
+pub use registrar::{ActionExecutor, SearchActionsRegistrar, register_pane_search_actions};
 
 const MAX_BUFFER_SEARCH_HISTORY_SIZE: usize = 50;
 
@@ -94,6 +94,7 @@ pub struct BufferSearchBar {
     regex_language: Option<Arc<Language>>,
     splittable_editor: Option<WeakEntity<SplittableEditor>>,
     _splittable_editor_subscription: Option<Subscription>,
+    is_compact: bool,
 }
 
 impl EventEmitter<Event> for BufferSearchBar {}
@@ -174,6 +175,8 @@ impl Render for BufferSearchBar {
             select_all,
             find_in_results,
         } = self.supported_options(cx);
+        let is_compact = self.is_compact;
+        let has_toggles = !is_compact;
 
         let mut color_override = None;
         let match_text = self
@@ -210,8 +213,15 @@ impl Render for BufferSearchBar {
         let container_width = window.viewport_size().width;
         let input_width = SearchInputWidth::calc_width(container_width);
 
-        let input_base_styles =
-            |border_color| input_base_styles(border_color, |div| div.w(input_width));
+        let input_base_styles = |border_color| {
+            input_base_styles(border_color, |div| {
+                if is_compact {
+                    div.flex_1().min_w_0()
+                } else {
+                    div.w(input_width)
+                }
+            })
+        };
 
         let input_style = if find_in_results {
             filter_search_results_input(query_border, |div| div.w(input_width), cx)
@@ -229,21 +239,21 @@ impl Render for BufferSearchBar {
                 h_flex()
                     .flex_none()
                     .gap_1()
-                    .when(case, |div| {
+                    .when(case && has_toggles, |div| {
                         div.child(SearchOption::CaseSensitive.as_button(
                             self.search_options,
                             SearchSource::BufferSearchBar(cx),
                             focus_handle.clone(),
                         ))
                     })
-                    .when(word, |div| {
+                    .when(word && has_toggles, |div| {
                         div.child(SearchOption::WholeWord.as_button(
                             self.search_options,
                             SearchSource::BufferSearchBar(cx),
                             focus_handle.clone(),
                         ))
                     })
-                    .when(regex, |div| {
+                    .when(regex && has_toggles, |div| {
                         div.child(SearchOption::Regex.as_button(
                             self.search_options,
                             SearchSource::BufferSearchBar(cx),
@@ -254,8 +264,8 @@ impl Render for BufferSearchBar {
 
         let mode_column = h_flex()
             .gap_1()
-            .min_w_64()
-            .when(replacement, |this| {
+            .when(!is_compact, |this| this.min_w_64())
+            .when(replacement && has_toggles, |this| {
                 this.child(render_local_action_button(
                     "buffer-search-bar-toggle",
                     IconName::Replace,
@@ -267,7 +277,7 @@ impl Render for BufferSearchBar {
                     Self::toggle_replace,
                 ))
             })
-            .when(selection, |this| {
+            .when(selection && has_toggles, |this| {
                 this.child(
                     IconButton::new(
                         "buffer-search-bar-toggle-search-selection-button",
@@ -298,10 +308,12 @@ impl Render for BufferSearchBar {
             .when(!find_in_results, |el| {
                 let query_focus = self.query_editor.focus_handle(cx);
                 let matches_column = h_flex()
-                    .pl_2()
-                    .ml_2()
-                    .border_l_1()
-                    .border_color(theme_colors.border_variant)
+                    .when(!is_compact, |this| {
+                        this.pl_2()
+                            .ml_2()
+                            .border_l_1()
+                            .border_color(theme_colors.border_variant)
+                    })
                     .child(render_local_action_button(
                         "buffer-search-nav-button",
                         ui::IconName::ChevronLeft,
@@ -326,7 +338,7 @@ impl Render for BufferSearchBar {
                         cx,
                         Self::select_next_match,
                     ))
-                    .when(!narrow_mode, |this| {
+                    .when(!narrow_mode || is_compact, |this| {
                         this.child(div().ml_2().min_w(rems_from_px(40_f32)).child(
                             Label::new(match_text).size(LabelSize::Small).color(
                                 if self.active_match_index.is_some() {
@@ -338,7 +350,7 @@ impl Render for BufferSearchBar {
                         ))
                     });
 
-                el.when(select_all, |el| {
+                el.when(select_all && has_toggles, |el| {
                     el.child(render_local_action_button(
                         "buffer-search-nav-button",
                         IconName::SelectAll,
@@ -352,7 +364,7 @@ impl Render for BufferSearchBar {
                 })
                 .child(matches_column)
             })
-            .when(find_in_results, |el| {
+            .when(find_in_results || is_compact, |el| {
                 el.child(render_local_action_button(
                     "buffer-search",
                     IconName::Close,
@@ -387,7 +399,7 @@ impl Render for BufferSearchBar {
             let focus_handle = self.replacement_editor.read(cx).focus_handle(cx);
 
             let replace_actions = h_flex()
-                .min_w_64()
+                .when(!is_compact, |this| this.min_w_64())
                 .gap_1()
                 .child(render_local_action_button(
                     "buffer-search-replace-button",
@@ -436,7 +448,7 @@ impl Render for BufferSearchBar {
             h_flex()
                 .relative()
                 .child(search_line)
-                .when(!narrow_mode && !find_in_results, |this| {
+                .when(!narrow_mode && !find_in_results && !is_compact, |this| {
                     this.child(
                         h_flex()
                             .absolute()
@@ -857,7 +869,14 @@ impl BufferSearchBar {
             regex_language: None,
             splittable_editor: None,
             _splittable_editor_subscription: None,
+            is_compact: false,
         }
+    }
+
+    /// Shows only the query, the matches and the replacement, for a narrow place.
+    pub fn compact(mut self) -> Self {
+        self.is_compact = true;
+        self
     }
 
     pub fn is_dismissed(&self) -> bool {

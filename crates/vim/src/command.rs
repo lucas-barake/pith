@@ -17,7 +17,7 @@ use multi_buffer::MultiBufferRow;
 use project::ProjectPath;
 use regex::Regex;
 use schemars::JsonSchema;
-use search::{BufferSearchBar, SearchOptions};
+use search::SearchOptions;
 use serde::Deserialize;
 use settings::{Settings, SettingsStore};
 use std::{
@@ -2166,21 +2166,16 @@ impl OnMatchingLines {
             regexes.push((regex, !inner.invert))
         }
 
-        if let Some(pane) = vim.pane(window, cx) {
-            pane.update(cx, |pane, cx| {
-                if let Some(search_bar) = pane.toolbar().read(cx).item_of_type::<BufferSearchBar>()
-                {
-                    search_bar.update(cx, |search_bar, cx| {
-                        if search_bar.show(window, cx) {
-                            let _ = search_bar.search(
-                                &last_pattern,
-                                Some(SearchOptions::REGEX | SearchOptions::CASE_SENSITIVE),
-                                false,
-                                window,
-                                cx,
-                            );
-                        }
-                    });
+        if let Some(search_bar) = vim.search_bar(window, cx) {
+            search_bar.update(cx, |search_bar, cx| {
+                if search_bar.show(window, cx) {
+                    let _ = search_bar.search(
+                        &last_pattern,
+                        Some(SearchOptions::REGEX | SearchOptions::CASE_SENSITIVE),
+                        false,
+                        window,
+                        cx,
+                    );
                 }
             });
         };
