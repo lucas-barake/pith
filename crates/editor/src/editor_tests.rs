@@ -46270,7 +46270,7 @@ fn test_duplicate_line_up_on_last_line_without_newline(cx: &mut TestAppContext) 
                 editor
                     .selections
                     .display_ranges(&editor.display_snapshot(cx)),
-                vec![DisplayPoint::new(DisplayRow(0), 0)..DisplayPoint::new(DisplayRow(0), 0)],
+                vec![DisplayPoint::new(DisplayRow(1), 0)..DisplayPoint::new(DisplayRow(1), 0)],
                 "Selection should move to the duplicated line"
             );
         })

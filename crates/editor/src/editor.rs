@@ -7594,8 +7594,8 @@ impl Editor {
                     }
                 }
 
-                // Copy the text from the selected row region and splice it either at the start
-                // or end of the region.
+                // Copy the text from the selected row region and splice it at the start of the
+                // region.
                 let start = Point::new(rows.start.0, 0);
                 let end = Point::new(
                     rows.end.previous_row().0,
@@ -7604,26 +7604,8 @@ impl Editor {
 
                 let mut text = buffer.text_for_range(start..end).collect::<String>();
 
-                let insert_location = if upwards {
-                    // When duplicating upward, we need to insert before the current line.
-                    // If we're on the last line and it doesn't end with a newline,
-                    // we need to add a newline before the duplicated content.
-                    let needs_leading_newline = rows.end.0 >= buffer.max_point().row
-                        && buffer.max_point().column > 0
-                        && !text.ends_with('\n');
-
-                    if needs_leading_newline {
-                        text.insert(0, '\n');
-                        end
-                    } else {
-                        text.push('\n');
-                        Point::new(rows.start.0, 0)
-                    }
-                } else {
-                    text.push('\n');
-                    start
-                };
-                edits.push((insert_location..insert_location, text));
+                text.push('\n');
+                edits.push((start..start, text));
             } else {
                 // duplicate character-wise
                 let start = selection.start;
