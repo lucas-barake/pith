@@ -8067,6 +8067,7 @@ impl Editor {
                 cx,
             );
             cx.emit(EditorEvent::Edited { transaction_id });
+            cx.emit(EditorEvent::TransactionRedone { transaction_id });
         }
     }
 
@@ -12798,8 +12799,22 @@ pub enum EditorEvent {
     TransactionUndone {
         transaction_id: clock::Lamport,
     },
+    TransactionRedone {
+        transaction_id: clock::Lamport,
+    },
     TransactionBegun {
         transaction_id: clock::Lamport,
+    },
+    /// Text was copied, or is about to be cut. The clipboard carries the same `copy_id`.
+    Copied {
+        copy_id: u64,
+        ranges: Vec<Range<Point>>,
+        /// Whether whole lines were taken, not only their text.
+        is_linewise: bool,
+    },
+    /// The text of an earlier copy or cut is about to be inserted.
+    Pasted {
+        copy_id: Option<u64>,
     },
     CursorShapeChanged,
     BreadcrumbsChanged,

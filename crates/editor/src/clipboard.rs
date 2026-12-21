@@ -13,6 +13,9 @@ pub struct ClipboardSelection {
     pub file_path: Option<PathBuf>,
     #[serde(default)]
     pub line_range: Option<RangeInclusive<u32>>,
+    /// Names the copy or cut this came from, see [`EditorEvent::Copied`].
+    #[serde(default)]
+    pub copy_id: Option<u64>,
 }
 
 impl ClipboardSelection {
@@ -52,11 +55,37 @@ impl ClipboardSelection {
             first_line_indent,
             file_path,
             line_range,
+            copy_id: None,
         }
     }
 }
 
 impl Editor {
+    /// Labels a copy or cut of `ranges`, so a paste can be traced back to where it came from.
+    /// A cut has to call this before it removes the text.
+    pub fn label_copy(
+        selections: &mut [ClipboardSelection],
+        ranges: Vec<Range<Point>>,
+        is_linewise: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let copy_id = rand::random();
+        for selection in selections {
+            selection.copy_id = Some(copy_id);
+        }
+        cx.emit(EditorEvent::Copied {
+            copy_id,
+            ranges,
+            is_linewise,
+        });
+    }
+
+    /// Reports that text is about to be pasted, and the copy or cut it comes from when known.
+    pub fn announce_paste(selections: Option<&[ClipboardSelection]>, cx: &mut Context<Self>) {
+        let copy_id = selections.and_then(|selections| selections.first()?.copy_id);
+        cx.emit(EditorEvent::Pasted { copy_id });
+    }
+
     pub fn do_paste(
         &mut self,
         text: &String,
@@ -65,11 +94,12 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.read_only(cx) {
+        if self.read_only(cx) || text.is_empty() {
             return;
         }
 
         self.finalize_last_transaction(cx);
+        Self::announce_paste(clipboard_selections.as_deref(), cx);
 
         let clipboard_text = Cow::Borrowed(text.as_str());
 
@@ -367,6 +397,7 @@ impl Editor {
         let buffer = self.buffer.read(cx).snapshot(cx);
         let mut selections = self.selections.all::<Point>(&self.display_snapshot(cx));
         let mut clipboard_selections = Vec::with_capacity(selections.len());
+        let mut copied_ranges = Vec::new();
         {
             let max_point = buffer.max_point();
             let line_mode = self.selections.line_mode();
@@ -423,14 +454,17 @@ impl Editor {
                 clipboard_selections.push(ClipboardSelection::for_buffer(
                     text.len() - clipboard_start,
                     is_entire_line,
-                    clipboard_range,
+                    clipboard_range.clone(),
                     &buffer,
                     self.project.as_ref(),
                     cx,
                 ));
+                copied_ranges.push(clipboard_range);
             }
         }
 
+        let is_linewise = clipboard_selections.iter().any(|s| s.is_entire_line);
+        Self::label_copy(&mut clipboard_selections, copied_ranges, is_linewise, cx);
         self.transact(window, cx, |this, window, cx| {
             this.change_selections(Default::default(), window, cx, |s| {
                 s.select(selections);
@@ -608,6 +642,7 @@ impl Editor {
         let buffer = self.buffer.read(cx).read(cx);
         let mut text = String::new();
         let mut clipboard_selections = Vec::with_capacity(selections.len());
+        let mut copied_ranges = Vec::new();
 
         let max_point = buffer.max_point();
         let mut is_first = true;
@@ -696,8 +731,12 @@ impl Editor {
                 self.project.as_ref(),
                 cx,
             ));
+            copied_ranges.push(start..end);
         }
 
+        drop(buffer);
+        let is_linewise = clipboard_selections.iter().any(|s| s.is_entire_line);
+        Self::label_copy(&mut clipboard_selections, copied_ranges, is_linewise, cx);
         cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(
             text,
             clipboard_selections,
@@ -730,6 +769,7 @@ fn kill_ring_metadata_for_text(
                 first_line_indent: first_selection.first_line_indent,
                 file_path: None,
                 line_range: None,
+                copy_id: None,
             }])
         }
     }

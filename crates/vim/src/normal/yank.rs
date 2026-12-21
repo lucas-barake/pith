@@ -206,6 +206,7 @@ impl Vim {
             }
         }
 
+        Editor::label_copy(&mut clipboard_selections, selections, kind.linewise(), cx);
         let selected_register = self.selected_register.take();
         Vim::update_globals(cx, |globals, cx| {
             globals.write_registers(
