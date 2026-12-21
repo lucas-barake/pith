@@ -476,10 +476,6 @@ impl TitleBar {
         }
     }
 
-    fn worktree_count(&self, cx: &App) -> usize {
-        self.project.read(cx).visible_worktrees(cx).count()
-    }
-
     fn toggle_update_simulation(&mut self, cx: &mut Context<Self>) {
         self.update_version
             .update(cx, |banner, cx| banner.update_simulation(cx));
@@ -669,7 +665,7 @@ impl TitleBar {
             .border_1()
             .border_color(colors.border_variant.opacity(0.6))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .children(project_name)
+            .children(project_name.map(|name| div().flex_1().child(name)))
             .when(show_divider, |this| {
                 this.child(div().w_px().h_3().bg(colors.border_variant))
             })
@@ -769,6 +765,7 @@ impl TitleBar {
             .unwrap_or_default();
 
         PopoverMenu::new("recent-projects-menu")
+            .full_width(true)
             .menu(move |window, cx| {
                 Some(recent_projects::RecentProjects::popover(
                     workspace.clone(),
@@ -781,22 +778,26 @@ impl TitleBar {
             })
             .trigger_with_tooltip(
                 Button::new("project_name_trigger", display_name)
+                    .full_width()
                     .label_size(LabelSize::Small)
                     .tab_index(0isize)
-                    .when(self.worktree_count(cx) > 1, |this| {
-                        this.end_icon(
-                            Icon::new(IconName::ChevronDown)
-                                .size(IconSize::XSmall)
-                                .color(Color::Muted),
-                        )
-                    })
+                    .start_icon(
+                        Icon::new(IconName::Folder)
+                            .size(IconSize::XSmall)
+                            .color(Color::Muted),
+                    )
+                    .end_icon(
+                        Icon::new(IconName::ChevronUpDown)
+                            .size(IconSize::XSmall)
+                            .color(Color::Muted),
+                    )
                     .selected_style(ButtonStyle::Tinted(TintColor::Accent))
                     .when(!is_project_selected, |s| s.color(Color::Muted)),
                 move |_window, cx| {
-                    Tooltip::for_action("Recent Projects", &zed_actions::OpenRecent::default(), cx)
+                    Tooltip::for_action("Switch Project", &zed_actions::OpenRecent::default(), cx)
                 },
             )
-            .anchor(gpui::Anchor::TopLeft)
+            .anchor(gpui::Anchor::TopCenter)
             .into_any_element()
     }
 
