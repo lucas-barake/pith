@@ -1,27 +1,36 @@
+mod listing;
 #[cfg(test)]
 mod oil_tests;
 mod plan;
+mod render;
+mod save;
+#[cfg(test)]
+mod save_tests;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow};
 use collections::HashMap;
-use editor::{Editor, EditorEvent, SelectionEffects, scroll::Autoscroll};
-use file_icons::FileIcons;
-use fs::{CopyOptions, CreateOptions, Fs, RemoveOptions, RenameOptions};
+use editor::Editor;
+use fs::Fs;
 use futures::StreamExt as _;
 use gpui::{
-    App, AppContext as _, Context, Entity, FocusHandle, Focusable, PromptLevel, Render,
-    Subscription, Task, WeakEntity, Window, actions, px,
+    App, AppContext as _, ClipboardItem, Context, DismissEvent, Entity, FocusHandle, Focusable,
+    Pixels, PromptLevel, Subscription, Task, WeakEntity, Window, actions,
 };
-use language::{Buffer, Point, ToPoint as _, language_settings::SoftWrap};
+use language::Point;
 use project::Project;
+use search::BufferSearchBar;
 use ui::prelude::*;
 use util::ResultExt as _;
-use workspace::{OpenOptions, OpenVisible, SplitDirection, Workspace};
+use vim::Mode;
+use workspace::{OpenOptions, OpenVisible, SplitDirection, ToolbarItemView as _, Workspace};
 
-pub use plan::{EditedDir, EditedLine, ListedEntry, Op, PlanError, Step, plan, steps};
+use listing::{Clips, Listing};
+use plan::{ListedEntry, Op, PlanError, final_path, plan, steps};
+use render::DraggedEntries;
 
 actions!(
     oil,
@@ -46,10 +55,25 @@ actions!(
         Refresh,
         /// Applies the edits made in the explorer to the filesystem.
         Apply,
+        /// Renames the entry under the cursor.
+        Rename,
+        /// Finishes typing a name.
+        FinishRename,
+        /// Adds a file next to the entry under the cursor.
+        NewFile,
+        /// Adds a folder next to the entry under the cursor.
+        NewFolder,
+        /// Copies the entry under the cursor under a new name.
+        Duplicate,
+        /// Takes the selected entries out of the listing, which moves them to the trash.
+        Trash,
+        /// Copies the full path of the selected entries.
+        CopyPath,
     ]
 );
 
 pub fn init(cx: &mut App) {
+    cx.set_global(Clips::default());
     cx.observe_new(|workspace: &mut Workspace, _, _| {
         workspace.register_action(|workspace, _: &Open, window, cx| {
             let (dir, focus_name) = active_file_location(workspace, cx);
@@ -68,6 +92,8 @@ pub fn init(cx: &mut App) {
     })
     .detach();
 }
+
+const DRAG_OPEN_DELAY: Duration = Duration::from_millis(600);
 
 fn project_root(project: &Entity<Project>, cx: &App) -> PathBuf {
     project
@@ -97,14 +123,6 @@ fn active_file_location(workspace: &Workspace, cx: &App) -> (PathBuf, Option<Str
     }
 }
 
-fn line_text(entry: &ListedEntry) -> String {
-    if entry.is_dir {
-        format!("{}/", entry.name)
-    } else {
-        entry.name.clone()
-    }
-}
-
 async fn read_listing(fs: Arc<dyn Fs>, dir: PathBuf, show_hidden: bool) -> Result<Vec<ListedEntry>> {
     let mut children = fs
         .read_dir(&dir)
@@ -131,130 +149,40 @@ async fn read_listing(fs: Arc<dyn Fs>, dir: PathBuf, show_hidden: bool) -> Resul
     Ok(entries)
 }
 
-/// One directory's editable listing. Each listed entry keeps two anchors at the start of
-/// its line: a left-biased one that stays put when text is typed at the line start
-/// (`cc`, `I`), and a right-biased one that moves past lines inserted above it (`O`, `P`).
-/// Together they tell which line an entry ended up on after arbitrary vim edits.
-struct DirView {
-    listed: Vec<ListedEntry>,
-    original_text: String,
-    buffer: Entity<Buffer>,
-    editor: Entity<Editor>,
-    line_starts: Vec<(text::Anchor, text::Anchor)>,
-    _subscription: Subscription,
+/// Path from `dir` to `path`, climbing with `..` where needed.
+fn relative_path(dir: &Path, path: &Path) -> String {
+    let shared = dir
+        .components()
+        .zip(path.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let climbs = dir.components().skip(shared).map(|_| "..".to_string());
+    let descends = path
+        .components()
+        .skip(shared)
+        .map(|part| part.as_os_str().to_string_lossy().into_owned());
+    climbs.chain(descends).collect::<Vec<_>>().join("/")
 }
 
-impl DirView {
-    fn new(
-        listed: Vec<ListedEntry>,
-        focus_name: Option<&str>,
-        window: &mut Window,
-        cx: &mut Context<Oil>,
-    ) -> Self {
-        let original_text = listed.iter().map(line_text).collect::<Vec<_>>().join("\n");
-        let buffer = cx.new(|cx| Buffer::local(original_text.clone(), cx));
-        let line_starts = {
-            let buffer = buffer.read(cx);
-            (0..listed.len() as u32)
-                .map(|row| {
-                    let start = Point::new(row, 0);
-                    (buffer.anchor_before(start), buffer.anchor_after(start))
-                })
-                .collect()
-        };
-        let editor = cx.new(|cx| {
-            let mut editor = Editor::for_buffer(buffer.clone(), None, window, cx);
-            editor.set_show_gutter(false, cx);
-            editor.set_show_indent_guides(false, cx);
-            editor.set_show_wrap_guides(false, cx);
-            editor.set_soft_wrap_mode(SoftWrap::None, cx);
-            editor.disable_scrollbars_and_minimap(window, cx);
-            editor.set_completion_provider(None);
-            editor
-        });
-        let focus_row = focus_name
-            .and_then(|name| listed.iter().position(|entry| entry.name == name))
-            .unwrap_or(0) as u32;
-        editor.update(cx, |editor, cx| {
-            editor.change_selections(
-                SelectionEffects::scroll(Autoscroll::center()),
-                window,
-                cx,
-                |selections| {
-                    selections.select_ranges([Point::new(focus_row, 0)..Point::new(focus_row, 0)])
-                },
-            );
-        });
-        let subscription = cx.subscribe(&editor, |_, _, event: &EditorEvent, cx| {
-            if matches!(
-                event,
-                EditorEvent::ScrollPositionChanged { .. } | EditorEvent::BufferEdited
-            ) {
-                cx.notify();
-            }
-        });
-        Self {
-            listed,
-            original_text,
-            buffer,
-            editor,
-            line_starts,
-            _subscription: subscription,
+/// The part of a line to select for renaming: the name without its folder or extension.
+fn stem_range(text: &str) -> std::ops::Range<usize> {
+    let name_end = text.trim_end_matches('/').len();
+    let start = text[..name_end].rfind('/').map_or(0, |slash| slash + 1);
+    let end = if text.ends_with('/') {
+        name_end
+    } else {
+        match text[start..name_end].rfind('.') {
+            Some(dot) if dot > 0 => start + dot,
+            _ => name_end,
         }
-    }
+    };
+    start..end
+}
 
-    fn is_dirty(&self, cx: &App) -> bool {
-        self.buffer.read(cx).text() != self.original_text
-    }
-
-    fn edited(&self, dir: &Path, cx: &App) -> EditedDir {
-        let snapshot = self.buffer.read(cx).snapshot();
-        let row_count = snapshot.max_point().row + 1;
-        let mut origins = vec![None; row_count as usize];
-        for (index, (left, right)) in self.line_starts.iter().enumerate() {
-            let right = right.to_point(&snapshot);
-            let left = left.to_point(&snapshot);
-            let row = if right.column == 0 {
-                Some(right.row)
-            } else if left.column == 0 {
-                Some(left.row)
-            } else {
-                None
-            };
-            // Deleted lines collapse onto the start of the line that followed them, so
-            // when several entries land on one line the last of them is its owner.
-            if let Some(row) = row {
-                origins[row as usize] = Some(index);
-            }
-        }
-        let lines = origins
-            .into_iter()
-            .enumerate()
-            .map(|(row, origin)| {
-                let row = row as u32;
-                let range = Point::new(row, 0)..Point::new(row, snapshot.line_len(row));
-                EditedLine {
-                    text: snapshot.text_for_range(range).collect(),
-                    origin,
-                }
-            })
-            .collect();
-        EditedDir {
-            dir: dir.to_path_buf(),
-            listed: self.listed.clone(),
-            lines,
-        }
-    }
-
-    fn cursor_line(&self, cx: &mut App) -> String {
-        self.editor.update(cx, |editor, cx| {
-            let snapshot = editor.display_snapshot(cx);
-            let row = editor.selections.newest::<Point>(&snapshot).head().row;
-            let buffer = self.buffer.read(cx);
-            let range = Point::new(row, 0)..Point::new(row, buffer.line_len(row));
-            buffer.text_for_range(range).collect::<String>()
-        })
-    }
+struct Menu {
+    menu: Entity<ui::ContextMenu>,
+    position: gpui::Point<Pixels>,
+    _subscription: Subscription,
 }
 
 pub struct Oil {
@@ -263,8 +191,18 @@ pub struct Oil {
     fs: Arc<dyn Fs>,
     focus_handle: FocusHandle,
     current: PathBuf,
-    dirs: HashMap<PathBuf, DirView>,
+    dirs: HashMap<PathBuf, Listing>,
+    pending: Result<Vec<Op>, PlanError>,
+    /// The row of a name that is being typed after Rename, New File or New Folder, so enter
+    /// finishes it.
+    naming: Option<u32>,
+    menu: Option<Menu>,
+    search_bar: Entity<BufferSearchBar>,
+    /// The folder a drag rests on, which opens after a moment.
+    drag_target: Option<(PathBuf, Task<()>)>,
     show_hidden: bool,
+    /// Showing or hiding hidden files was asked for, which has to wait for the edits.
+    save_first: bool,
     previous_focus: Option<FocusHandle>,
     busy: bool,
     load_task: Option<Task<()>>,
@@ -304,6 +242,14 @@ impl Oil {
             subscriptions.push(cx.on_focus_out(&focus_handle, window, |oil: &mut Oil, _, window, cx| {
                 oil.close_if_abandoned(window, cx);
             }));
+            // Clicks on the header land on the pane itself, but keys belong to the listing.
+            subscriptions.push(cx.on_focus(&focus_handle, window, |oil: &mut Oil, window, cx| {
+                oil.focus_active_editor(window, cx);
+            }));
+            let languages = project.read(cx).languages().clone();
+            let search_bar =
+                cx.new(|cx| BufferSearchBar::new(Some(languages), window, cx).compact());
+            subscriptions.push(cx.observe(&search_bar, |_, _, cx| cx.notify()));
             let mut oil = Self {
                 workspace: workspace_handle.clone(),
                 project,
@@ -311,7 +257,13 @@ impl Oil {
                 focus_handle,
                 current: dir.clone(),
                 dirs: HashMap::default(),
+                pending: Ok(Vec::new()),
+                naming: None,
+                menu: None,
+                search_bar,
+                drag_target: None,
                 show_hidden: false,
+                save_first: false,
                 previous_focus,
                 busy: false,
                 load_task: None,
@@ -339,14 +291,14 @@ impl Oil {
         self.dirs.values().any(|dir| dir.is_dirty(cx))
     }
 
-    fn active_dir(&self) -> Option<&DirView> {
+    fn active_dir(&self) -> Option<&Listing> {
         self.dirs.get(&self.current)
     }
 
     /// Focus left the explorer. Keep it while a modal it opened (the vim command line,
     /// a confirmation) is up or while it holds unsaved edits; otherwise put it away.
     fn close_if_abandoned(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy || self.is_dirty(cx) || self.focus_handle.contains_focused(window, cx) {
+        if self.busy || self.menu.is_some() || self.is_dirty(cx) || self.focus_handle.contains_focused(window, cx) {
             return;
         }
         let modal_open = self
@@ -411,20 +363,11 @@ impl Oil {
         if let Some(view) = self.dirs.get(&dir) {
             self.current = dir;
             if let Some(name) = focus_name {
-                if let Some(row) = view.listed.iter().position(|entry| entry.name == name) {
-                    let row = row as u32;
-                    view.editor.update(cx, |editor, cx| {
-                        editor.change_selections(
-                            SelectionEffects::scroll(Autoscroll::center()),
-                            window,
-                            cx,
-                            |selections| {
-                                selections.select_ranges([Point::new(row, 0)..Point::new(row, 0)])
-                            },
-                        );
-                    });
+                if let Some(row) = view.row_of(&name) {
+                    view.place_cursor(row, window, cx);
                 }
             }
+            self.search_active_dir(window, cx);
             self.focus_active_editor(window, cx);
             cx.notify();
             return;
@@ -435,9 +378,13 @@ impl Oil {
             let listing = read_listing(fs, dir.clone(), show_hidden).await;
             this.update_in(cx, |this, window, cx| match listing {
                 Ok(listed) => {
-                    let view = DirView::new(listed, focus_name.as_deref(), window, cx);
+                    let root = this.root_containing(&dir, cx);
+                    let view =
+                        Listing::new(dir.clone(), root, listed, focus_name.as_deref(), window, cx);
                     this.dirs.insert(dir.clone(), view);
                     this.current = dir;
+                    this.sync(cx);
+                    this.search_active_dir(window, cx);
                     this.focus_active_editor(window, cx);
                     cx.notify();
                 }
@@ -460,16 +407,36 @@ impl Oil {
         }
     }
 
+    /// Points the search bar at the folder that is shown.
+    fn search_active_dir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.active_dir() else {
+            return;
+        };
+        let editor = view.editor.clone();
+        let search_bar = self.search_bar.downgrade();
+        editor.update(cx, |editor, _| {
+            editor.register_addon(vim::SearchBarAddon(search_bar))
+        });
+        self.search_bar.update(cx, |search_bar, cx| {
+            search_bar.set_active_pane_item(Some(&editor), window, cx)
+        });
+    }
+
     fn select(&mut self, split: Option<SplitDirection>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.active_dir() else {
             return;
         };
-        let line = view.cursor_line(cx);
-        let name = line.trim().trim_end_matches('/');
-        if name.is_empty() {
-            return;
-        }
-        let path = self.current.join(name);
+        let row = view.cursor_row(cx);
+        let path = match view.source(row) {
+            Some(source) => source.path.clone(),
+            None => {
+                let name = view.text(row).trim().trim_end_matches('/');
+                if name.is_empty() {
+                    return;
+                }
+                self.current.join(name)
+            }
+        };
         let fs = self.fs.clone();
         cx.spawn_in(window, async move |this, cx| {
             let metadata = fs.metadata(&path).await?;
@@ -511,8 +478,11 @@ impl Oil {
             return;
         };
         let project = self.project.clone();
-        self.previous_focus = None;
-        self.remove(window, cx, false);
+        // Unsaved edits keep the explorer open next to the file.
+        if !self.is_dirty(cx) {
+            self.previous_focus = None;
+            self.remove(window, cx, false);
+        }
         window.defer(cx, move |window, cx| {
             workspace.update(cx, |workspace, cx| match split {
                 None => workspace
@@ -589,26 +559,20 @@ impl Oil {
 
     fn reload_from_disk(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focus_name = self.active_dir().map(|view| {
-            view.cursor_line(cx)
-                .trim()
-                .trim_end_matches('/')
-                .to_string()
+            let row = view.cursor_row(cx);
+            view.text(row).trim().trim_end_matches('/').to_string()
         });
         let current = self.current.clone();
         self.dirs.clear();
+        self.pending = Ok(Vec::new());
+        self.save_first = false;
         self.navigate(current, focus_name, window, cx);
     }
 
     fn toggle_hidden(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_dirty(cx) {
-            self.workspace
-                .update(cx, |workspace, cx| {
-                    workspace.show_error(
-                        anyhow!("Write or discard your changes before toggling hidden files"),
-                        cx,
-                    )
-                })
-                .ok();
+            self.save_first = true;
+            cx.notify();
             return;
         }
         self.show_hidden = !self.show_hidden;
@@ -619,21 +583,10 @@ impl Oil {
         if self.busy {
             return;
         }
-        let edited: Vec<EditedDir> = self
-            .dirs
-            .iter()
-            .map(|(dir, view)| view.edited(dir, cx))
-            .collect();
-        let ops = match plan(&edited) {
-            Ok(ops) => ops,
-            Err(error) => {
-                self.workspace
-                    .update(cx, |workspace, cx| {
-                        workspace.show_error(anyhow!("Cannot apply changes: {error}"), cx)
-                    })
-                    .ok();
-                return;
-            }
+        self.sync(cx);
+        // The bar under the listing already says what is wrong.
+        let Ok(ops) = self.pending.clone() else {
+            return;
         };
         if ops.is_empty() {
             if close_after {
@@ -644,7 +597,12 @@ impl Oil {
             return;
         }
         let answer = ops.iter().any(Op::needs_confirmation).then(|| {
-            let detail = ops.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n");
+            let root = self.root_containing(&self.current, cx);
+            let detail = ops
+                .iter()
+                .map(|op| op.describe(root.as_deref()))
+                .collect::<Vec<_>>()
+                .join("\n");
             window.prompt(
                 PromptLevel::Warning,
                 &format!(
@@ -658,6 +616,7 @@ impl Oil {
             )
         });
         self.busy = true;
+        self.set_read_only(true, cx);
         let fs = self.fs.clone();
         let project = self.project.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -666,19 +625,34 @@ impl Oil {
             {
                 this.update_in(cx, |this, window, cx| {
                     this.busy = false;
+                    this.set_read_only(false, cx);
                     this.focus_active_editor(window, cx);
                 })?;
                 return anyhow::Ok(());
             }
-            let result = run_steps(&steps(&ops), fs, project, cx).await;
+            let result = save::run(&steps(&ops, rand::random()), fs, project, cx).await;
             this.update_in(cx, |this, window, cx| {
                 this.busy = false;
-                if let Err(error) = &result {
+                this.set_read_only(false, cx);
+                if let Err(failure) = &result {
                     this.workspace
                         .update(cx, |workspace, cx| {
-                            workspace.show_error(anyhow!("{error:#}"), cx)
+                            workspace.show_error(anyhow!("{failure}"), cx)
                         })
                         .ok();
+                    // Everything is back where it was, so the edits still apply.
+                    if failure.is_undone() {
+                        this.focus_active_editor(window, cx);
+                        cx.notify();
+                        return;
+                    }
+                } else {
+                    cx.global_mut::<Clips>().follow(&ops);
+                    let kept = this
+                        .current
+                        .ancestors()
+                        .find_map(|dir| final_path(&ops, dir));
+                    this.current = kept.unwrap_or_else(|| this.current.clone());
                 }
                 if close_after && result.is_ok() {
                     this.dirs.clear();
@@ -687,130 +661,311 @@ impl Oil {
                     this.reload_from_disk(window, cx);
                 }
             })?;
-            result
+            result.map_err(|failure| anyhow!("{failure}"))
         })
         .detach_and_log_err(cx);
     }
 
-    fn render_icons(&self, view: &DirView, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (line_height, scroll_top) = view.editor.update(cx, |editor, cx| {
-            let line_height = editor.style(cx).text.line_height_in_pixels(window.rem_size());
-            let scroll_top = editor.snapshot(window, cx).scroll_position().y;
-            (line_height, scroll_top)
-        });
-        let buffer = view.buffer.read(cx);
-        let row_count = buffer.max_point().row + 1;
-        let first_row = scroll_top.floor().max(0.) as u32;
-        let visible_rows = 200.min(row_count.saturating_sub(first_row));
-        let icon_size = IconSize::Small;
-        let icons = (first_row..first_row + visible_rows).filter_map(|row| {
-            let range = Point::new(row, 0)..Point::new(row, buffer.line_len(row));
-            let text: String = buffer.text_for_range(range).collect();
-            let name = text.trim();
-            if name.is_empty() {
-                return None;
-            }
-            let path = self.current.join(name.trim_end_matches('/'));
-            let icon = if name.ends_with('/') {
-                FileIcons::get_folder_icon(false, &path, cx)
-            } else {
-                FileIcons::get_icon(&path, cx)
-            }?;
-            let top = line_height * (row as f32 - scroll_top as f32);
-            Some(
-                div()
-                    .absolute()
-                    .left_0()
-                    .w_full()
-                    .top(top)
-                    .h(line_height)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(Icon::from_path(icon).size(icon_size).color(Color::Muted)),
-            )
-        });
-        div()
-            .relative()
-            .h_full()
-            .w(px(24.))
-            .flex_none()
-            .overflow_hidden()
-            .children(icons.collect::<Vec<_>>())
+    /// Edits made while a save runs would be lost when the listing is read again.
+    fn set_read_only(&self, read_only: bool, cx: &mut Context<Self>) {
+        for view in self.dirs.values() {
+            view.editor
+                .update(cx, |editor, _| editor.set_read_only(read_only));
+        }
+        cx.notify();
     }
-}
 
-async fn run_steps(
-    steps: &[Step],
-    fs: Arc<dyn Fs>,
-    project: Entity<Project>,
-    cx: &mut gpui::AsyncWindowContext,
-) -> Result<()> {
-    for step in steps {
-        match step {
-            Step::Create { path, is_dir } => {
-                if *is_dir {
-                    fs.create_dir(path).await?;
-                } else {
-                    if let Some(parent) = path.parent() {
-                        fs.create_dir(parent).await?;
-                    }
-                    fs.create_file(path, CreateOptions::default()).await?;
-                }
-            }
-            Step::Copy { from, to, is_dir } => {
-                if let Some(parent) = to.parent() {
-                    fs.create_dir(parent).await?;
-                }
-                if *is_dir {
-                    fs::copy_recursive(fs.as_ref(), from, to, CopyOptions::default()).await?;
-                } else {
-                    fs.copy_file(from, to, CopyOptions::default()).await?;
-                }
-            }
-            Step::Rename { from, to } => {
-                // Renaming through the project keeps open buffers attached to the file.
-                let project_rename = project.update(cx, |project, cx| {
-                    let source = project.find_project_path(from, cx)?;
-                    let target = project.find_project_path(to, cx)?;
-                    if source.worktree_id != target.worktree_id {
-                        return None;
-                    }
-                    let entry = project.entry_for_path(&source, cx)?.id;
-                    Some(project.rename_entry(entry, target, cx))
-                });
-                match project_rename {
-                    Some(task) => {
-                        task.await
-                            .with_context(|| format!("renaming {}", from.display()))?;
-                    }
-                    None => {
-                        fs.rename(
-                            from,
-                            to,
-                            RenameOptions {
-                                create_parents: true,
-                                ..Default::default()
-                            },
-                        )
-                        .await?;
-                    }
-                }
-            }
-            Step::Delete { path, is_dir } => {
-                fs.trash(
-                    path,
-                    RemoveOptions {
-                        recursive: *is_dir,
-                        ignore_if_not_exists: false,
-                    },
-                )
-                .await
-                .with_context(|| format!("moving {} to the trash", path.display()))?;
-            }
+    fn root_containing(&self, dir: &Path, cx: &App) -> Option<PathBuf> {
+        self.project
+            .read(cx)
+            .visible_worktrees(cx)
+            .map(|worktree| worktree.read(cx).abs_path().to_path_buf())
+            .filter(|root| dir.starts_with(root))
+            .max_by_key(|root| root.components().count())
+    }
+
+    /// Catches up with an edit in any listing, whether it came from the keyboard or the mouse.
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        for view in self.dirs.values_mut() {
+            view.sync(cx);
+        }
+        for view in self.dirs.values() {
+            view.fade_slashes(cx);
+        }
+        self.save_first = false;
+        self.update_pending(cx);
+    }
+
+    fn update_pending(&mut self, cx: &mut Context<Self>) {
+        let mut edited = self.dirs.values().map(Listing::edited).collect::<Vec<_>>();
+        edited.sort_by(|a, b| a.dir.cmp(&b.dir));
+        self.pending = plan(&edited);
+        cx.notify();
+    }
+
+    fn view_of(&mut self, editor: &Entity<Editor>) -> Option<&mut Listing> {
+        self.dirs.values_mut().find(|view| view.editor == *editor)
+    }
+
+    /// Remembers what copied lines stand for. A cut reports before it takes the text away, so
+    /// the listing still has the lines.
+    fn copied(
+        &mut self,
+        editor: &Entity<Editor>,
+        copy_id: u64,
+        ranges: &[std::ops::Range<Point>],
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(view) = self.view_of(editor) {
+            let lines = view.lines_in(ranges);
+            cx.global_mut::<Clips>().add(copy_id, lines);
         }
     }
-    Ok(())
+
+    /// Where a folder is once the pending changes are saved, or `None` when it is trashed.
+    fn final_dir(&self, dir: &Path) -> Option<PathBuf> {
+        match &self.pending {
+            Ok(ops) => final_path(ops, dir),
+            Err(_) => Some(dir.to_path_buf()),
+        }
+    }
+
+    fn start_naming(&mut self, row: u32, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.active_dir() else {
+            return;
+        };
+        let text = view.buffer.read(cx).text();
+        let line = text.lines().nth(row as usize).unwrap_or_default();
+        let stem = stem_range(line);
+        let editor = view.editor.clone();
+        vim::set_editor_mode(&editor, Mode::Insert, window, cx);
+        view.select(
+            Point::new(row, stem.start as u32)..Point::new(row, stem.end as u32),
+            window,
+            cx,
+        );
+        self.naming = Some(row);
+        self.focus_active_editor(window, cx);
+        cx.notify();
+    }
+
+    fn rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.active_dir() else {
+            return;
+        };
+        let row = view.cursor_row(cx);
+        if view.source(row).is_some() || !view.text(row).trim().is_empty() {
+            self.start_naming(row, window, cx);
+        }
+    }
+
+    fn finish_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = self.active_dir() {
+            let row = view.cursor_row(cx);
+            let editor = view.editor.clone();
+            vim::set_editor_mode(&editor, Mode::Normal, window, cx);
+            view.place_cursor(row, window, cx);
+        }
+    }
+
+    /// Typing ended, by enter, escape or a click elsewhere.
+    fn stopped_typing(
+        &mut self,
+        editor: &Entity<Editor>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(row) = self.naming else {
+            return;
+        };
+        let Some(view) = self.dirs.get_mut(&self.current) else {
+            return;
+        };
+        if view.editor != *editor || view.is_typing(cx) {
+            return;
+        }
+        self.naming = None;
+        view.finish_naming(row, window, cx);
+        cx.notify();
+    }
+
+    fn new_entry(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.current.clone();
+        let Some(view) = self.dirs.get_mut(&current) else {
+            return;
+        };
+        let row = view.cursor_row(cx);
+        let row = view.insert_below(row, text, None, window, cx);
+        self.start_naming(row, window, cx);
+    }
+
+    fn duplicate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.current.clone();
+        let Some(view) = self.dirs.get_mut(&current) else {
+            return;
+        };
+        let row = view.cursor_row(cx);
+        let Some(source) = view.source(row).cloned() else {
+            return;
+        };
+        let text = view.text(row).to_string();
+        let stem_end = stem_range(&text).end;
+        let copy = (1..)
+            .map(|number| {
+                let suffix = if number == 1 {
+                    " copy".to_string()
+                } else {
+                    format!(" copy {number}")
+                };
+                format!("{}{suffix}{}", &text[..stem_end], &text[stem_end..])
+            })
+            .find(|copy| view.lines.iter().all(|line| line.text != *copy));
+        if let Some(copy) = copy {
+            let row = view.insert_below(row, &copy, Some(source), window, cx);
+            self.start_naming(row, window, cx);
+        }
+    }
+
+    fn trash(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.dirs.get_mut(&self.current) else {
+            return;
+        };
+        let rows = view.selected_rows(cx);
+        let row = *rows.start();
+        let editor = view.editor.clone();
+        view.delete_rows(rows, window, cx);
+        vim::set_editor_mode(&editor, Mode::Normal, window, cx);
+        view.place_cursor(row, window, cx);
+    }
+
+    fn copy_path(&mut self, cx: &mut Context<Self>) {
+        let Some(view) = self.active_dir() else {
+            return;
+        };
+        let paths = view
+            .selected_rows(cx)
+            .filter_map(|row| Some(view.source(row)?.path.display().to_string()))
+            .collect::<Vec<_>>();
+        if !paths.is_empty() {
+            cx.write_to_clipboard(ClipboardItem::new_string(paths.join("\n")));
+        }
+    }
+
+    /// Moves dragged entries by rewriting their lines to the new location, which is what
+    /// typing the folder in front of the name does. One undo takes the move back.
+    fn drop_into(
+        &mut self,
+        dragged: &DraggedEntries,
+        target: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.drag_target = None;
+        let (Some(view), Some(dir)) = (self.dirs.get(&dragged.dir), self.final_dir(&dragged.dir))
+        else {
+            return;
+        };
+        if !view.has_version(&dragged.version, cx) {
+            return;
+        }
+        let folder = relative_path(&dir, target);
+        let edits = dragged
+            .rows
+            .iter()
+            .filter_map(|&row| {
+                let text = view.text(row);
+                let name_start = text
+                    .trim_end_matches('/')
+                    .rfind('/')
+                    .map_or(0, |slash| slash + 1);
+                let name = &text[name_start..];
+                let moved = if folder.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{folder}/{name}")
+                };
+                (moved != text)
+                    .then(|| (Point::new(row, 0)..Point::new(row, text.len() as u32), moved))
+            })
+            .collect::<Vec<_>>();
+        if !edits.is_empty() {
+            view.edit(edits, window, cx);
+        }
+        let editor = view.editor.clone();
+        let row = view.selected_rows(cx);
+        vim::set_editor_mode(&editor, Mode::Normal, window, cx);
+        view.place_cursor(*row.start(), window, cx);
+        // The edit lives in the folder the drag began in, so undo only reaches it from there.
+        self.load_task = None;
+        self.navigate(dragged.dir.clone(), None, window, cx);
+    }
+
+    /// Opens a folder that a drag rests on, so entries can be carried further in or out.
+    fn drag_over_dir(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if dir == self.current || self.drag_target.as_ref().is_some_and(|(target, _)| *target == dir)
+        {
+            return;
+        }
+        let task = cx.spawn_in(window, {
+            let dir = dir.clone();
+            async move |this, cx| {
+                cx.background_executor().timer(DRAG_OPEN_DELAY).await;
+                this.update_in(cx, |this, window, cx| {
+                    this.drag_target = None;
+                    if cx.has_active_drag() {
+                        this.navigate(dir, None, window, cx);
+                    }
+                })
+                .ok();
+            }
+        });
+        self.drag_target = Some((dir, task));
+    }
+
+    fn open_menu(
+        &mut self,
+        position: gpui::Point<Pixels>,
+        on_entry: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(view) = self.active_dir() else {
+            return;
+        };
+        let editor_focus = view.editor.focus_handle(cx);
+        let menu = ui::ContextMenu::build(window, cx, |menu, _, _| {
+            menu.context(editor_focus)
+                .when(on_entry, |menu| {
+                    menu.action("Open", Box::new(Select))
+                        .action("Open to the Side", Box::new(SelectSplitRight))
+                        .separator()
+                        .action("Rename", Box::new(Rename))
+                        .action("Duplicate", Box::new(Duplicate))
+                        .action("Copy Path", Box::new(CopyPath))
+                        .separator()
+                })
+                .action("New File", Box::new(NewFile))
+                .action("New Folder", Box::new(NewFolder))
+                .when(on_entry, |menu| {
+                    menu.separator().action("Move to Trash", Box::new(Trash))
+                })
+        });
+        let subscription = cx.subscribe_in(&menu, window, |this, menu, _: &DismissEvent, window, cx| {
+            if menu.focus_handle(cx).contains_focused(window, cx) {
+                this.focus_active_editor(window, cx);
+            }
+            this.menu = None;
+            cx.notify();
+        });
+        let menu_focus = menu.focus_handle(cx);
+        window.defer(cx, move |window, cx| window.focus(&menu_focus, cx));
+        self.menu = Some(Menu {
+            menu,
+            position,
+            _subscription: subscription,
+        });
+        cx.notify();
+    }
 }
 
 impl Focusable for Oil {
@@ -818,88 +973,5 @@ impl Focusable for Oil {
         self.active_dir()
             .map(|view| view.editor.focus_handle(cx))
             .unwrap_or_else(|| self.focus_handle.clone())
-    }
-}
-
-impl Render for Oil {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let home = std::env::home_dir();
-        let title = match home.as_deref().and_then(|home| self.current.strip_prefix(home).ok()) {
-            Some(relative) if relative.as_os_str().is_empty() => "~/".to_string(),
-            Some(relative) => format!("~/{}/", relative.display()),
-            None => format!("{}/", self.current.display()).replace("//", "/"),
-        };
-        let dirty = self.is_dirty(cx);
-        let body = self.dirs.get(&self.current).map(|view| {
-            h_flex()
-                .flex_1()
-                .min_h_0()
-                .items_start()
-                .child(self.render_icons(view, window, cx))
-                .child(div().flex_1().h_full().min_w_0().child(view.editor.clone()))
-        });
-
-        v_flex()
-            .id("oil")
-            .key_context("Oil")
-            .track_focus(&self.focus_handle)
-            .absolute()
-            .top_2()
-            .right_3()
-            .bottom_2()
-            .w(relative(0.4))
-            .min_w(px(280.))
-            .max_w(px(560.))
-            .occlude()
-            .elevation_3(cx)
-            .bg(cx.theme().colors().editor_background)
-            .overflow_hidden()
-            .capture_action(cx.listener(|this, _: &vim::VimSave, window, cx| {
-                cx.stop_propagation();
-                this.apply(false, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &workspace::Save, window, cx| {
-                this.apply(false, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &Apply, window, cx| this.apply(false, window, cx)))
-            .on_action(cx.listener(|this, action: &workspace::CloseActiveItem, window, cx| {
-                if action.save_intent == Some(workspace::SaveIntent::Save) {
-                    this.apply(true, window, cx);
-                } else {
-                    this.close(window, cx);
-                }
-            }))
-            .on_action(cx.listener(|this, _: &Close, window, cx| this.close(window, cx)))
-            .on_action(cx.listener(|this, _: &Select, window, cx| this.select(None, window, cx)))
-            .on_action(cx.listener(|this, _: &SelectSplitRight, window, cx| {
-                this.select(Some(SplitDirection::Right), window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &SelectSplitDown, window, cx| {
-                this.select(Some(SplitDirection::Down), window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &Parent, window, cx| this.parent(window, cx)))
-            .on_action(cx.listener(|this, _: &ProjectRoot, window, cx| {
-                this.project_root(window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &ToggleHidden, window, cx| {
-                this.toggle_hidden(window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &Refresh, window, cx| this.reload(window, cx)))
-            .child(
-                h_flex()
-                    .px_3()
-                    .py_2()
-                    .gap_1()
-                    .child(
-                        Label::new(title)
-                            .size(LabelSize::Small)
-                            .color(Color::Muted)
-                            .truncate(),
-                    )
-                    .when(dirty, |this| {
-                        this.child(Label::new("[+]").size(LabelSize::Small).color(Color::Modified))
-                    }),
-            )
-            .child(v_flex().flex_1().min_h_0().py_1().children(body))
     }
 }

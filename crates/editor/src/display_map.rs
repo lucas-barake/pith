@@ -175,6 +175,7 @@ pub enum HighlightKey {
     InputComposition,
     MatchingBracket,
     NavigationOverlay(NavigationOverlayKey),
+    OilSlash,
     PendingInput,
     PickerPreview,
     ProjectSearchView,
