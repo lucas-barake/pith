@@ -1219,4 +1219,27 @@
       "escape": "oil::Close",
     },
   },
+  {
+    "context": "Oil > Editor && VimControl && (vim_mode == normal || vim_mode == visual) && !menu",
+    "bindings": {
+      "f2": "oil::Rename",
+      "cmd-n": "oil::NewFile",
+      "cmd-shift-n": "oil::NewFolder",
+      "cmd-d": "oil::Duplicate",
+      "cmd-backspace": "oil::Trash",
+      "cmd-alt-c": "oil::CopyPath",
+    },
+  },
+  {
+    "context": "Oil && searching > Editor && VimControl && vim_mode == normal && !menu",
+    "bindings": {
+      "escape": "buffer_search::Dismiss",
+    },
+  },
+  {
+    "context": "Oil && naming > Editor && vim_mode == insert",
+    "bindings": {
+      "enter": "oil::FinishRename",
+    },
+  },
 ]

@@ -9357,6 +9357,7 @@ name = "oil"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "clock",
  "collections",
  "command_palette",
  "editor",
@@ -9366,7 +9367,9 @@ dependencies = [
  "gpui",
  "language",
  "project",
+ "rand 0.9.4",
  "release_channel",
+ "search",
  "semver",
  "serde_json",
  "settings",
