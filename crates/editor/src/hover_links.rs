@@ -464,7 +464,7 @@ impl Editor {
                     if EditorSettings::get_global(cx).go_to_definition_fallback
                         == GoToDefinitionFallback::FindAllReferences
                     {
-                        focus_handle.dispatch_action(&FindAllReferences::default(), window, cx);
+                        focus_handle.dispatch_action(&FindAllReferences::others(), window, cx);
                     }
                 })
                 .ok();

@@ -11,12 +11,12 @@ use editor::{Editor, EditorSettings, GotoDefinitionKind, OpenResultsIn};
 use file_icons::FileIcons;
 use fuzzy::StringMatchCandidate;
 use gpui::{
-    AnyElement, App, AppContext, AsyncWindowContext, Context, DismissEvent, DispatchPhase, Entity,
-    EventEmitter, FocusHandle, Focusable, HighlightStyle, StyledText, Subscription, Task,
-    TextStyle, WeakEntity, prelude::*,
+    Action as _, AnyElement, App, AppContext, AsyncWindowContext, Context, DismissEvent,
+    DispatchPhase, Entity, EventEmitter, FocusHandle, Focusable, HighlightStyle, StyledText,
+    Subscription, Task, TextStyle, WeakEntity, actions, prelude::*,
 };
 use language::{Buffer, HighlightId, LanguageAwareStyling};
-use picker::{Picker, PickerDelegate};
+use picker::{Picker, PickerAction, PickerDelegate};
 use project::{Location, LocationLink, Project, ProjectPath};
 use settings::{GoToDefinitionFallback, Settings as _};
 use text::{Anchor, Point};
@@ -28,6 +28,14 @@ use workspace::item::ItemSettings;
 use workspace::notifications::NotificationId;
 use workspace::pane::NavigationEntry;
 use workspace::{ModalView, Toast, Workspace};
+
+actions!(
+    lsp_locations,
+    [
+        /// Opens the listed locations together in one tab.
+        OpenInTab
+    ]
+);
 
 pub fn init(cx: &mut App) {
     cx.observe_new(register).detach();
@@ -120,7 +128,11 @@ fn register(editor: &mut Editor, _window: Option<&mut Window>, cx: &mut Context<
         .register_action(move |action: &FindAllReferences, window, cx| {
             handle_nav_action(
                 action.open_results_in,
-                LspPickerKind::References,
+                if action.always_open_multibuffer {
+                    LspPickerKind::References
+                } else {
+                    LspPickerKind::OtherReferences
+                },
                 &handle,
                 window,
                 cx,
@@ -271,6 +283,8 @@ fn show_no_results_toast(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LspPickerKind {
     References,
+    /// The references besides the one under the cursor.
+    OtherReferences,
     Definition,
     Declaration,
     Implementation,
@@ -280,7 +294,7 @@ pub enum LspPickerKind {
 impl LspPickerKind {
     fn placeholder(self) -> &'static str {
         match self {
-            LspPickerKind::References => "Filter references…",
+            LspPickerKind::References | LspPickerKind::OtherReferences => "Filter references…",
             LspPickerKind::Definition => "Filter definitions…",
             LspPickerKind::Declaration => "Filter declarations…",
             LspPickerKind::Implementation => "Filter implementations…",
@@ -293,10 +307,23 @@ impl LspPickerKind {
     fn empty_message(self) -> &'static str {
         match self {
             LspPickerKind::References => "No references found",
+            LspPickerKind::OtherReferences => "No other references found",
             LspPickerKind::Definition => "No definitions found",
             LspPickerKind::Declaration => "No declarations found",
             LspPickerKind::Implementation => "No implementations found",
             LspPickerKind::TypeDefinition => "No type definitions found",
+        }
+    }
+
+    /// The words that go before the symbol's name in the title of a tab that
+    /// holds these results.
+    fn tab_title(self) -> (&'static str, &'static str) {
+        match self {
+            LspPickerKind::References | LspPickerKind::OtherReferences => ("References", "to"),
+            LspPickerKind::Definition => ("Definitions", "for"),
+            LspPickerKind::Declaration => ("Declarations", "for"),
+            LspPickerKind::Implementation => ("Implementations", "for"),
+            LspPickerKind::TypeDefinition => ("Types", "for"),
         }
     }
 
@@ -309,7 +336,10 @@ impl LspPickerKind {
         cx: &mut Context<Editor>,
     ) -> Option<Task<anyhow::Result<Vec<Location>>>> {
         match self {
-            LspPickerKind::References => editor.find_all_references_locations(project, cx),
+            LspPickerKind::References => editor.find_all_references_locations(project, true, cx),
+            LspPickerKind::OtherReferences => {
+                editor.find_all_references_locations(project, false, cx)
+            }
             LspPickerKind::Definition => {
                 editor.definition_locations_of_kind(GotoDefinitionKind::Symbol, cx)
             }
@@ -364,9 +394,6 @@ impl LspLocationsPicker {
         let fallback = EditorSettings::get_global(cx).go_to_definition_fallback;
         let editor = editor.downgrade();
         cx.spawn_in(window, async move |workspace, cx| {
-            // The kind the user invoked, kept for user-facing messages even if
-            // the query below falls back to references.
-            let invoked_kind = kind;
             let mut kind = kind;
 
             // Count on the built matches (not raw locations): they are deduped by
@@ -383,7 +410,7 @@ impl LspLocationsPicker {
                 && kind == LspPickerKind::Definition
                 && fallback == GoToDefinitionFallback::FindAllReferences
             {
-                kind = LspPickerKind::References;
+                kind = LspPickerKind::OtherReferences;
                 let Some(references) =
                     run_picker_matches(kind, &editor, &workspace, &project, cx).await
                 else {
@@ -393,7 +420,7 @@ impl LspLocationsPicker {
             }
 
             if matches.is_empty() {
-                show_no_results_toast(&workspace, invoked_kind, cx);
+                show_no_results_toast(&workspace, kind, cx);
                 return;
             }
 
@@ -421,6 +448,41 @@ impl LspLocationsPicker {
                 .log_err();
         })
         .detach();
+    }
+
+    fn open_in_tab(&mut self, _: &OpenInTab, window: &mut Window, cx: &mut Context<Self>) {
+        let delegate = &self.picker.read(cx).delegate;
+        let locations = delegate
+            .matches
+            .iter()
+            .filter_map(|&index| delegate.all_matches.get(index))
+            .map(|location_match| Location {
+                buffer: location_match.buffer.clone(),
+                range: location_match.anchor_range.clone(),
+            })
+            .collect::<Vec<_>>();
+        if locations.is_empty() {
+            return;
+        }
+        let (title_kind, title_preposition) = delegate.kind.tab_title();
+        let Some(workspace) = delegate
+            .editor
+            .upgrade()
+            .and_then(|editor| editor.read(cx).workspace())
+        else {
+            return;
+        };
+        workspace.update(cx, |workspace, cx| {
+            Editor::open_locations_in_tab(
+                workspace,
+                locations,
+                title_kind,
+                title_preposition,
+                window,
+                cx,
+            );
+        });
+        cx.emit(DismissEvent);
     }
 
     fn new(
@@ -456,8 +518,11 @@ impl Focusable for LspLocationsPicker {
 }
 
 impl Render for LspLocationsPicker {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex().child(self.picker.clone())
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .key_context("LspLocationsPicker")
+            .on_action(cx.listener(Self::open_in_tab))
+            .child(self.picker.clone())
     }
 }
 
@@ -765,6 +830,14 @@ impl PickerDelegate for LspLocationsDelegate {
         cx.emit(DismissEvent);
     }
 
+    fn actions_menu(
+        &self,
+        _window: &mut Window,
+        _cx: &mut Context<Picker<Self>>,
+    ) -> Vec<PickerAction> {
+        vec![PickerAction::button("Open in Tab", OpenInTab.boxed_clone())]
+    }
+
     fn try_get_preview_data_for_match(&self, _cx: &App) -> Option<picker::PreviewUpdate> {
         let location_match = self.selected_location_match()?;
         Some(picker::PreviewUpdate::from_buffer(
@@ -966,6 +1039,14 @@ mod tests {
         }
     "#};
 
+    const TWO_USES: &str = indoc! {r#"
+        fn main() {
+            let aˇbc = 123;
+            let xyz = abc;
+            let last = abc;
+        }
+    "#};
+
     #[gpui::test]
     async fn test_multiple_references_open_picker(cx: &mut TestAppContext) {
         let mut cx = rust_cx(
@@ -1059,7 +1140,7 @@ mod tests {
             cx,
         )
         .await;
-        cx.set_state(SOURCE);
+        cx.set_state(TWO_USES);
         cx.lsp
             .set_request_handler::<lsp::request::GotoDefinition, _, _>(async move |_params, _| {
                 Ok(None)
@@ -1067,7 +1148,10 @@ mod tests {
         cx.lsp
             .set_request_handler::<lsp::request::References, _, _>(async move |params, _| {
                 let uri = params.text_document_position.text_document.uri;
-                Ok(Some(references(uri, &[(1, 8, 11), (2, 14, 17)])))
+                Ok(Some(references(
+                    uri,
+                    &[(1, 8, 11), (2, 14, 17), (3, 15, 18)],
+                )))
             });
 
         open(&mut cx, LspPickerKind::Definition);
@@ -1133,7 +1217,7 @@ mod tests {
                 });
             });
         });
-        cx.set_state(SOURCE);
+        cx.set_state(TWO_USES);
         cx.lsp
             .set_request_handler::<lsp::request::GotoDefinition, _, _>(async move |_params, _| {
                 Ok(None)
@@ -1141,7 +1225,10 @@ mod tests {
         cx.lsp
             .set_request_handler::<lsp::request::References, _, _>(async move |params, _| {
                 let uri = params.text_document_position.text_document.uri;
-                Ok(Some(references(uri, &[(1, 8, 11), (2, 14, 17)])))
+                Ok(Some(references(
+                    uri,
+                    &[(1, 8, 11), (2, 14, 17), (3, 15, 18)],
+                )))
             });
 
         let screen_coord = cx
@@ -1155,6 +1242,116 @@ mod tests {
             active_picker(&mut cx).is_some(),
             "the cmd-click go-to-definition fallback should open the references picker when lsp_results_location is picker"
         );
+    }
+
+    /// Command clicks `abc` where it is defined, with default settings and a
+    /// server that reports the definition itself plus `uses`.
+    async fn click_definition(
+        cx: &mut TestAppContext,
+        source: &str,
+        uses: &'static [(u32, u32, u32)],
+    ) -> EditorLspTestContext {
+        cx.update(crate::init);
+        let mut cx = rust_cx(
+            lsp::ServerCapabilities {
+                definition_provider: Some(lsp::OneOf::Left(true)),
+                references_provider: Some(lsp::OneOf::Left(true)),
+                ..Default::default()
+            },
+            cx,
+        )
+        .await;
+        cx.set_state(source);
+        cx.lsp
+            .set_request_handler::<lsp::request::GotoDefinition, _, _>(async move |params, _| {
+                let uri = params.text_document_position_params.text_document.uri;
+                Ok(Some(lsp::GotoDefinitionResponse::Array(references(
+                    uri,
+                    &[(1, 8, 11)],
+                ))))
+            });
+        cx.lsp
+            .set_request_handler::<lsp::request::References, _, _>(async move |params, _| {
+                let uri = params.text_document_position.text_document.uri;
+                let mut locations = references(uri.clone(), &[(1, 8, 11)]);
+                locations.extend(references(uri, uses));
+                Ok(Some(locations))
+            });
+        let position = cx
+            .editor(|editor, _, cx| editor.pixel_position_of_cursor(cx))
+            .expect("click pixel");
+        let modifiers = cx.read(gpui::Modifiers::secondary_key);
+        cx.simulate_click(position, modifiers);
+        cx.run_until_parked();
+        cx
+    }
+
+    #[gpui::test]
+    async fn test_clicking_a_definition_jumps_to_its_only_use(cx: &mut TestAppContext) {
+        let mut cx = click_definition(cx, SOURCE, &[(2, 14, 17)]).await;
+        assert!(active_picker(&mut cx).is_none());
+        cx.update_workspace(|workspace, _, cx| assert_eq!(workspace.items(cx).count(), 1));
+        cx.assert_editor_state(&SOURCE.replace('ˇ', "").replace("= abc", "= «abcˇ»"));
+    }
+
+    #[gpui::test]
+    async fn test_clicking_an_unused_definition_stays_put(cx: &mut TestAppContext) {
+        let mut cx = click_definition(cx, SOURCE, &[]).await;
+        assert!(active_picker(&mut cx).is_none());
+        cx.update_workspace(|workspace, _, cx| assert_eq!(workspace.items(cx).count(), 1));
+        cx.assert_editor_state(SOURCE);
+    }
+
+    #[gpui::test]
+    async fn test_clicking_a_definition_lists_its_uses_and_opens_them_in_a_tab(
+        cx: &mut TestAppContext,
+    ) {
+        let mut cx = click_definition(cx, TWO_USES, &[(2, 14, 17), (3, 15, 18)]).await;
+        cx.update_workspace(|workspace, _, cx| assert_eq!(workspace.items(cx).count(), 1));
+        let modal = active_picker(&mut cx).expect("the uses should open in the popup");
+        let lines = cx.update(|_, cx| {
+            let delegate = &modal.read(cx).picker.read(cx).delegate;
+            delegate
+                .all_matches
+                .iter()
+                .map(|location| location.line_number)
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(lines, vec![3, 4]);
+
+        cx.dispatch_action(OpenInTab);
+        cx.run_until_parked();
+
+        assert!(active_picker(&mut cx).is_none());
+        cx.update_workspace(|workspace, window, cx| {
+            assert_eq!(workspace.items(cx).count(), 2);
+            let tab = workspace.active_item_as::<Editor>(cx).expect("uses tab");
+            assert_eq!(tab.read(cx).tab_content_text(0, cx), "References to abc");
+            assert!(tab.focus_handle(cx).is_focused(window));
+        });
+    }
+
+    #[gpui::test]
+    async fn test_open_in_tab_keeps_the_filter(cx: &mut TestAppContext) {
+        let mut cx = click_definition(cx, TWO_USES, &[(2, 14, 17), (3, 15, 18)]).await;
+        let modal = active_picker(&mut cx).expect("the uses should open in the popup");
+        cx.update(|window, cx| {
+            let picker = modal.read(cx).picker.clone();
+            picker.update(cx, |picker, cx| picker.set_query("last", window, cx));
+        });
+        cx.run_until_parked();
+        cx.dispatch_action(OpenInTab);
+        cx.run_until_parked();
+        cx.update_workspace(|workspace, window, cx| {
+            let tab = workspace.active_item_as::<Editor>(cx).expect("uses tab");
+            tab.update(cx, |editor, cx| {
+                let snapshot = editor.snapshot(window, cx);
+                let selection = editor
+                    .selections
+                    .newest::<Point>(&snapshot.display_snapshot);
+                assert_eq!(selection.start.column, 15);
+            });
+        });
     }
 
     #[gpui::test]

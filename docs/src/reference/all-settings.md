@@ -2523,7 +2523,7 @@ See [Semantic Tokens](#semantic-tokens) to enable semantic highlighting.
 
 - Description: Where to display language-server navigation results.
 - Setting: `lsp_results_location`
-- Default: `"multi_buffer"`
+- Default: `"picker"`
 
 **Options**
 

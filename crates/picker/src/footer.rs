@@ -80,6 +80,24 @@ impl PickerAction {
     }
 }
 
+/// A lone action gets its own button, since a menu with one entry only costs an
+/// extra click.
+fn render_single_action(
+    label: SharedString,
+    action: &dyn Action,
+    focus_handle: FocusHandle,
+    cx: &App,
+) -> impl IntoElement {
+    let dispatched = action.boxed_clone();
+    Button::new("picker-single-action", label)
+        .key_binding(
+            KeyBinding::for_action_in(action, &focus_handle, cx).size(rems_from_px(12_f32)),
+        )
+        .on_click(move |_, window, cx| {
+            focus_handle.dispatch_action(dispatched.as_ref(), window, cx);
+        })
+}
+
 impl<D: PickerDelegate> Picker<D> {
     pub(crate) fn render_footer(
         &self,
@@ -116,7 +134,19 @@ impl<D: PickerDelegate> Picker<D> {
                     this.child(self.render_preview_controls(window, cx))
                 })
                 .when(!actions.is_empty(), |this| {
-                    this.child(self.render_actions_button(actions.into(), focus_handle, window, cx))
+                    this.child(match actions.as_slice() {
+                        [
+                            PickerAction::Entry {
+                                label,
+                                action,
+                                toggled: None,
+                            },
+                        ] => render_single_action(label.clone(), action.as_ref(), focus_handle, cx)
+                            .into_any_element(),
+                        _ => self
+                            .render_actions_button(actions.into(), focus_handle, window, cx)
+                            .into_any_element(),
+                    })
                 })
                 .into_any_element(),
         )

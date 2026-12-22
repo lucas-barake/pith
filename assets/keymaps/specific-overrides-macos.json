@@ -51,4 +51,11 @@
       "cmd-l": "pane::SplitRight",
     },
   },
+  {
+    "context": "LspLocationsPicker > Picker > Editor",
+    "use_key_equivalents": true,
+    "bindings": {
+      "alt-cmd-f": "lsp_locations::OpenInTab",
+    },
+  },
 ]
