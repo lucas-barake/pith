@@ -3210,6 +3210,92 @@ async fn test_rescan_fs_change_is_reported_to_language_servers_as_changed(
 }
 
 #[gpui::test]
+async fn test_definition_outside_the_worktree_keeps_the_server_its_settings_disable(
+    cx: &mut gpui::TestAppContext,
+) {
+    init_test(cx);
+    cx.update(|cx| {
+        SettingsStore::update_global(cx, |store, cx| {
+            store.update_user_settings(cx, |settings| {
+                settings.project.all_languages.defaults.language_servers =
+                    Some(vec!["absent-ls".into(), "!the-language-server".into()]);
+            });
+        });
+    });
+
+    let fs = FakeFs::new(cx.executor());
+    fs.insert_tree(
+        path!("/the-root"),
+        json!({
+            ".zed": {
+                "settings.json": r#"{ "language_servers": ["the-language-server"] }"#
+            },
+            "a.rs": "",
+        }),
+    )
+    .await;
+    fs.insert_tree(path!("/dependency"), json!({ "b.rs": "fn b() {}" }))
+        .await;
+
+    let project = Project::test(fs, [path!("/the-root").as_ref()], cx).await;
+    let (language_registry, lsp_store) = project.read_with(cx, |project, _| {
+        (project.languages().clone(), project.lsp_store())
+    });
+    language_registry.add(rust_lang());
+    let mut fake_servers = language_registry.register_fake_lsp(
+        "Rust",
+        FakeLspAdapter {
+            name: "the-language-server",
+            capabilities: lsp::ServerCapabilities {
+                hover_provider: Some(lsp::HoverProviderCapability::Simple(true)),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    cx.executor().run_until_parked();
+
+    let _inside = project
+        .update(cx, |project, cx| {
+            project.open_local_buffer_with_lsp(path!("/the-root/a.rs"), cx)
+        })
+        .await
+        .unwrap();
+    let fake_server = fake_servers.next().await.unwrap();
+    fake_server.set_request_handler::<lsp::request::HoverRequest, _, _>(|_, _| async {
+        Ok(Some(lsp::Hover {
+            contents: lsp::HoverContents::Scalar(lsp::MarkedString::String("fn b".into())),
+            range: None,
+        }))
+    });
+    cx.executor().run_until_parked();
+
+    let outside = project
+        .update(cx, |project, cx| {
+            project.open_local_buffer_via_lsp(
+                lsp::Uri::from_file_path(path!("/dependency/b.rs")).unwrap(),
+                fake_server.server.server_id(),
+                cx,
+            )
+        })
+        .await
+        .unwrap();
+    let _registration = project.update(cx, |project, cx| {
+        project.register_buffer_with_language_servers(&outside, cx)
+    });
+    cx.executor().run_until_parked();
+
+    let hovers = project
+        .update(cx, |project, cx| project.hover(&outside, 3, cx))
+        .await
+        .unwrap_or_default();
+    assert_eq!(hovers.len(), 1);
+    lsp_store.read_with(cx, |lsp_store, cx| {
+        assert_eq!(lsp_store.hover_unavailable(&outside, cx), None)
+    });
+}
+
+#[gpui::test]
 async fn test_reporting_fs_changes_to_language_servers(cx: &mut gpui::TestAppContext) {
     init_test(cx);
 

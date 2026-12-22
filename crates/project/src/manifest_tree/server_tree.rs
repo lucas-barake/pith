@@ -13,6 +13,7 @@ use std::{
 
 use collections::IndexMap;
 use gpui::{App, Entity};
+use itertools::Itertools as _;
 use language::{
     CachedLspAdapter, LanguageName, LanguageRegistry, ManifestDelegate, ManifestName, Toolchain,
     language_settings::AllLanguageSettings,
@@ -149,7 +150,30 @@ impl LanguageServerTree {
     ) -> impl Iterator<Item = LanguageServerId> + 'a {
         let manifest_location = self.manifest_location_for_path(&path, manifest_name, delegate, cx);
         let adapters = self.adapters_for_language(&manifest_location, &language_name, cx);
+        let reused = self.reused_servers(path.worktree_id, &language_name);
         self.get_with_adapters(manifest_location, adapters)
+            .chain(reused)
+            .unique()
+    }
+
+    /// Servers of another worktree that also serve this one, see [`Self::register_reused`]. They
+    /// follow the settings of their own worktree, which can enable servers that are disabled here.
+    fn reused_servers(
+        &self,
+        worktree_id: WorktreeId,
+        language_name: &LanguageName,
+    ) -> Vec<LanguageServerId> {
+        self.instances
+            .get(&worktree_id)
+            .and_then(|servers| servers.roots.get(RelPath::empty()))
+            .into_iter()
+            .flat_map(|servers| servers.values())
+            .filter(|(node, languages)| {
+                node.disposition.path.worktree_id != worktree_id
+                    && languages.contains(language_name)
+            })
+            .filter_map(|(node, _)| node.id())
+            .collect()
     }
 
     /// Get all language server root points for a given path and language; the language servers might already be initialized at a given path.

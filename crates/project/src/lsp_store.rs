@@ -9752,6 +9752,20 @@ impl LspStore {
     pub fn hover_unavailable(&self, buffer: &Entity<Buffer>, cx: &App) -> Option<HoverUnavailable> {
         let local = self.as_local()?;
         let buffer = buffer.read(cx);
+        let can_hover = |server_id| match local.language_servers.get(server_id) {
+            Some(LanguageServerState::Running { server, .. }) => !matches!(
+                server.capabilities().hover_provider,
+                None | Some(lsp::HoverProviderCapability::Simple(false))
+            ),
+            _ => false,
+        };
+        if local
+            .buffers_opened_in_servers
+            .get(&buffer.remote_id())
+            .is_some_and(|servers| servers.iter().any(can_hover))
+        {
+            return None;
+        }
         let language = buffer.language()?.name();
         let worktree_id = buffer.file()?.worktree_id(cx);
         let settings = LanguageSettings::for_buffer(buffer, cx);
@@ -9779,19 +9793,11 @@ impl LspStore {
                 continue;
             }
             match local.language_servers.get(&server.id) {
-                Some(LanguageServerState::Running { server, .. }) => {
-                    if !matches!(
-                        server.capabilities().hover_provider,
-                        None | Some(lsp::HoverProviderCapability::Simple(false))
-                    ) {
-                        return None;
-                    }
-                }
                 Some(LanguageServerState::Starting { startup, .. }) if !startup.is_ready() => {
                     starting.push(seed.name.clone())
                 }
                 Some(LanguageServerState::Starting { .. }) => failed.push(seed.name.clone()),
-                None => {}
+                Some(LanguageServerState::Running { .. }) | None => {}
             }
         }
         if !installed.is_empty() && local.restricted_worktrees_tasks.contains_key(&worktree_id) {
