@@ -275,7 +275,7 @@ impl Oil {
             let icon = entry_icon(Path::new(name.trim_end_matches('/')), is_dir, cx);
             let status = self.row_status(view, row);
             let is_selected = selected.contains(&row);
-            let mut row_background = cx.theme().colors().editor_background;
+            let mut row_background = cx.theme().colors().elevated_surface_background;
             if is_selected {
                 row_background = row_background.blend(text.opacity(0.07));
             }
@@ -730,7 +730,6 @@ impl Render for Oil {
             .max_w(rems_from_px(480_f32))
             .occlude()
             .elevation_3(cx)
-            .bg(cx.theme().colors().editor_background)
             .overflow_hidden()
             .capture_action(cx.listener(|this, _: &vim::VimSave, window, cx| {
                 cx.stop_propagation();

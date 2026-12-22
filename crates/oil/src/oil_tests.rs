@@ -2,8 +2,8 @@ use std::path::Path;
 
 use fs::Fs as _;
 use gpui::{
-    Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point, TestAppContext,
-    UpdateGlobal as _, VisualTestContext, point, px,
+    AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
+    TestAppContext, UpdateGlobal as _, VisualTestContext, point, px,
 };
 use project::{FakeFs, Project};
 use serde_json::json;
@@ -757,4 +757,35 @@ async fn test_searching_stays_in_the_listing(cx: &mut TestAppContext) {
     assert_eq!(file.read_with(cx, |editor, cx| editor.text(cx)), before);
     keys("escape", cx);
     assert!(oil(&workspace, cx).is_none());
+}
+
+#[gpui::test]
+async fn test_closing_the_explorer_keeps_the_vim_mode_visible(cx: &mut TestAppContext) {
+    init_test(cx);
+    let (workspace, _fs, cx) = open_empty_workspace(cx).await;
+    workspace.update_in(cx, |workspace, window, cx| {
+        let mode_indicator = cx.new(|cx| vim::ModeIndicator::new(window, cx));
+        workspace.status_bar().update(cx, |status_bar, cx| {
+            status_bar.add_left_item(mode_indicator, window, cx)
+        });
+    });
+    workspace
+        .update_in(cx, |workspace, window, cx| {
+            workspace.open_abs_path(
+                path!("/root/src/main.rs").into(),
+                OpenOptions::default(),
+                window,
+                cx,
+            )
+        })
+        .await
+        .unwrap();
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("vim_mode_indicator").is_some());
+
+    cx.simulate_keystrokes("-");
+    assert!(oil(&workspace, cx).is_some());
+    cx.simulate_keystrokes("q");
+    assert!(oil(&workspace, cx).is_none());
+    assert!(cx.debug_bounds("vim_mode_indicator").is_some());
 }

@@ -7062,7 +7062,7 @@ impl GitPanel {
                 .rounded_md()
                 .map(|s| {
                     if active {
-                        s.bg(cx.theme().colors().tab_active_background)
+                        s.bg(cx.theme().colors().element_active)
                     } else {
                         s.hover(|s| s.bg(cx.theme().colors().ghost_element_hover))
                     }
@@ -8605,19 +8605,19 @@ impl GitPanel {
         let marked_bg_alpha = 0.12;
         let state_opacity_step = 0.04;
 
-        let info_color = cx.theme().status().info;
+        let row_color = cx.theme().colors().text;
 
         let base_bg = match (selected, marked) {
-            (true, true) => info_color.alpha(selected_bg_alpha + marked_bg_alpha),
-            (true, false) => info_color.alpha(selected_bg_alpha),
-            (false, true) => info_color.alpha(marked_bg_alpha),
+            (true, true) => row_color.alpha(selected_bg_alpha + marked_bg_alpha),
+            (true, false) => row_color.alpha(selected_bg_alpha),
+            (false, true) => row_color.alpha(marked_bg_alpha),
             _ => cx.theme().colors().ghost_element_background,
         };
 
         let (hover_bg, active_bg) = if selected {
             (
-                info_color.alpha(selected_bg_alpha + state_opacity_step),
-                info_color.alpha(selected_bg_alpha + state_opacity_step * 2.0),
+                row_color.alpha(selected_bg_alpha + state_opacity_step),
+                row_color.alpha(selected_bg_alpha + state_opacity_step * 2.0),
             )
         } else {
             (
@@ -8685,13 +8685,13 @@ impl GitPanel {
 
         let id_for_diff_stat = id.clone();
 
-        h_flex()
+        let row = h_flex()
             .id(id)
+            .flex_1()
             .h(self.list_item_height())
             .pl_2p5()
             .pr_1()
             .gap_1p5()
-            .mx_1()
             .rounded_md()
             .when(selected && self.is_list_focused(window), |el| {
                 el.bg(cx.theme().colors().element_selected)
@@ -8819,8 +8819,8 @@ impl GitPanel {
                     });
                     cx.stop_propagation();
                 },
-            )
-            .into_any_element()
+            );
+        h_flex().w_full().px_1().child(row).into_any_element()
     }
 
     fn render_directory_entry(
@@ -8845,20 +8845,20 @@ impl GitPanel {
         let marked_bg_alpha = 0.12;
         let state_opacity_step = 0.04;
 
-        let info_color = cx.theme().status().info;
+        let row_color = cx.theme().colors().text;
         let colors = cx.theme().colors();
 
         let base_bg = match (selected, marked) {
-            (true, true) => info_color.alpha(selected_bg_alpha + marked_bg_alpha),
-            (true, false) => info_color.alpha(selected_bg_alpha),
-            (false, true) => info_color.alpha(marked_bg_alpha),
+            (true, true) => row_color.alpha(selected_bg_alpha + marked_bg_alpha),
+            (true, false) => row_color.alpha(selected_bg_alpha),
+            (false, true) => row_color.alpha(marked_bg_alpha),
             _ => colors.ghost_element_background,
         };
 
         let (hover_bg, active_bg) = if selected {
             (
-                info_color.alpha(selected_bg_alpha + state_opacity_step),
-                info_color.alpha(selected_bg_alpha + state_opacity_step * 2.0),
+                row_color.alpha(selected_bg_alpha + state_opacity_step),
+                row_color.alpha(selected_bg_alpha + state_opacity_step * 2.0),
             )
         } else {
             (colors.ghost_element_hover, colors.ghost_element_active)
@@ -8929,15 +8929,15 @@ impl GitPanel {
                 indicators
             }))
             .child(self.entry_label(entry.name.clone(), label_color).truncate());
-        h_flex()
+        let row = h_flex()
             .id(id)
+            .flex_1()
             .h(self.list_item_height())
             .min_w_0()
             .pl_2p5()
             .pr_1()
             .gap_1p5()
             .justify_between()
-            .mx_1()
             .rounded_md()
             .when(selected && self.is_list_focused(window), |el| {
                 el.bg(cx.theme().colors().element_selected)
@@ -9013,8 +9013,8 @@ impl GitPanel {
                     cx.stop_propagation();
                     this.deploy_entry_context_menu(event.position, ix, window, cx);
                 }),
-            )
-            .into_any_element()
+            );
+        h_flex().w_full().px_1().child(row).into_any_element()
     }
 
     fn path_formatted(

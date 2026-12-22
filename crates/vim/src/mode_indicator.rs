@@ -146,6 +146,7 @@ impl Render for ModeIndicator {
             (pending.into(), Some(mode))
         };
         h_flex()
+            .debug_selector(|| "vim_mode_indicator".into())
             .h(ButtonSize::Compact.rems())
             .gap_2()
             .flex_row_reverse()
@@ -167,7 +168,7 @@ impl Render for ModeIndicator {
                 el.child(
                     h_flex()
                         .h(ButtonSize::Compact.rems())
-                        .min_w(rems(6.))
+                        .min_w(rems(5.))
                         .px_2()
                         .justify_center()
                         .rounded_md()
@@ -175,7 +176,7 @@ impl Render for ModeIndicator {
                         .child(
                             Label::new(mode)
                                 .size(LabelSize::Small)
-                                .weight(FontWeight::BOLD)
+                                .weight(FontWeight::MEDIUM)
                                 .when(vim_mode_text != system_transparent, |el| {
                                     el.color(Color::Custom(vim_mode_text))
                                 }),

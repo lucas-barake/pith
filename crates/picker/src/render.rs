@@ -1,11 +1,11 @@
-use gpui::{BoxShadow, KeyContext, canvas, hsla};
+use gpui::{KeyContext, canvas};
 use settings::Settings;
 use theme_settings::ThemeSettings;
 use ui::{
-    ActiveTheme, Color, Context, Disableable, DocumentationAside, DocumentationSide, FluentBuilder,
-    InteractiveElement, IntoElement, Label, LabelCommon, ListItem, ListItemSpacing, ParentElement,
-    Render, ScrollAxes, Scrollbars, Styled, StyledExt, Window, WithScrollbar, div, h_flex,
-    rems_from_px, utils::WithRemSize, v_flex,
+    ActiveTheme, Color, Context, Disableable, DocumentationAside, DocumentationSide,
+    ElevationIndex, FluentBuilder, InteractiveElement, IntoElement, Label, LabelCommon, ListItem,
+    ListItemSpacing, ParentElement, Render, ScrollAxes, Scrollbars, Styled, StyledExt, Window,
+    WithScrollbar, div, h_flex, rems_from_px, utils::WithRemSize, v_flex,
 };
 
 use crate::shape::Shape;
@@ -73,14 +73,10 @@ impl<D: PickerDelegate> Render for Picker<D> {
             .when(self.draws_own_container(), |this| {
                 let colors = cx.theme().colors();
                 this.bg(colors.elevated_surface_background)
-                    .rounded(px(12.))
+                    .rounded(ElevationIndex::ModalSurface.corner_radius())
                     .border_1()
-                    .border_color(colors.border_variant)
-                    .shadow(vec![
-                        BoxShadow::new(px(0.), px(24.), hsla(0., 0., 0., 0.55))
-                            .blur_radius(px(64.)),
-                        BoxShadow::new(px(0.), px(6.), hsla(0., 0., 0., 0.35)).blur_radius(px(16.)),
-                    ])
+                    .border_color(ElevationIndex::outline_color(cx))
+                    .shadow(ElevationIndex::ModalSurface.shadow(cx))
             })
             .when(has_preview, |this| this.overflow_hidden())
             .child(content);
@@ -113,19 +109,13 @@ impl<D: PickerDelegate> Picker<D> {
         if let Some(custom) = self.delegate.render_editor(editor, window, cx) {
             return custom;
         }
-        let colors = cx.theme().colors();
-
-        div().flex_none().p_2().child(
+        div().flex_none().px_2().pt_1p5().child(
             h_flex()
                 .h_11()
                 .pl_3()
                 .pr_1p5()
                 .gap_2p5()
                 .overflow_hidden()
-                .rounded_lg()
-                .bg(colors.editor_background)
-                .border_1()
-                .border_color(colors.border_variant.opacity(0.5))
                 .child(
                     Icon::new(IconName::MagnifyingGlass)
                         .size(IconSize::Medium)

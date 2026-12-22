@@ -148,7 +148,7 @@ pub use toolbar::{
     PaneSearchBarCallbacks, Toolbar, ToolbarItemEvent, ToolbarItemLocation, ToolbarItemView,
 };
 pub use ui;
-use ui::{CornerMask, Window, prelude::*};
+use ui::{Window, prelude::*};
 use url::Url;
 use util::{
     ResultExt, TryFutureExt,
@@ -9209,7 +9209,6 @@ impl Workspace {
         // this, toggle_panel_focus cannot focus the panel when the dock is closed.
         let dock = dock.read(cx);
         if let Some(panel) = dock.visible_panel() {
-            container = container.p(island_half_gap(cx));
             let size_state = dock.stored_panel_size_state(panel.as_ref());
             let min_size = panel.min_size(window, cx);
             if position.axis() == Axis::Horizontal {
@@ -9409,13 +9408,11 @@ impl Workspace {
                 this.track_focus(&self.region_focus_handles.editor)
             })
             .size_full()
-            .p(island_half_gap(cx))
             .child(
                 div()
-                    .debug_selector(|| "editor_island".into())
+                    .debug_selector(|| "editor_region".into())
                     .relative()
                     .size_full()
-                    .rounded_lg()
                     .bg(cx.theme().colors().editor_background)
                     .child(self.center.render(
                         self.zoomed.as_ref(),
@@ -9424,8 +9421,7 @@ impl Workspace {
                         window,
                         cx,
                     ))
-                    .children(self.center_overlay.clone())
-                    .child(CornerMask::new(cx.theme().colors().background)),
+                    .children(self.center_overlay.clone()),
             )
     }
 
@@ -10312,12 +10308,6 @@ impl Render for DraggedDock {
     }
 }
 
-/// Every island (the editor area and each open dock) and the workspace edge
-/// are padded by this, so neighbouring islands sit a full gap apart.
-fn island_half_gap(cx: &App) -> Pixels {
-    DynamicSpacing::Base03.px(cx)
-}
-
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         static FIRST_PAINT: AtomicBool = AtomicBool::new(true);
@@ -10438,7 +10428,6 @@ impl Render for Workspace {
                             .flex()
                             .flex_col()
                             .overflow_hidden()
-                            .p(island_half_gap(cx))
                             .child({
                                 let this = cx.entity();
                                 canvas(
@@ -17237,7 +17226,7 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn test_editor_and_docks_render_as_separated_islands(cx: &mut TestAppContext) {
+    async fn test_editor_and_docks_fill_the_workspace_without_gaps(cx: &mut TestAppContext) {
         init_test(cx);
         let fs = FakeFs::new(cx.executor());
         let project = Project::test(fs, None, cx).await;
@@ -17252,37 +17241,17 @@ mod tests {
         });
         cx.run_until_parked();
 
-        let half_gap = cx.update(|_, cx| island_half_gap(cx));
         let workspace_bounds = workspace.read_with(cx, |workspace, _| workspace.bounds);
         let editor = cx
-            .debug_bounds("editor_island")
-            .expect("the editor area should render as an island");
+            .debug_bounds("editor_region")
+            .expect("the editor area should render");
         let dock = cx
-            .debug_bounds("dock_island")
-            .expect("an open dock should render as an island");
+            .debug_bounds("dock_region")
+            .expect("an open dock should render");
 
-        // Layout snaps to whole pixels while the gap scales with the rem size.
-        let gap = half_gap * 2.;
-        let assert_gap = |actual: Pixels, what: &str| {
-            assert!(
-                (actual - gap).abs() <= px(1.),
-                "{what} should be one island gap ({gap:?}), got {actual:?}"
-            );
-        };
-        assert!(half_gap > px(0.));
-        assert_gap(
-            editor.left() - workspace_bounds.left(),
-            "editor to window edge",
-        );
-        assert_gap(
-            editor.top() - workspace_bounds.top(),
-            "editor to window top",
-        );
-        assert_gap(dock.left() - editor.right(), "editor to dock");
-        assert_gap(
-            workspace_bounds.right() - dock.right(),
-            "dock to window edge",
-        );
+        assert_eq!(editor.origin, workspace_bounds.origin);
+        assert_eq!(dock.left(), editor.right());
+        assert_eq!(dock.top_right(), workspace_bounds.top_right());
     }
 
     fn zoomed_padding_bounds(

@@ -125,7 +125,7 @@ impl RenderOnce for Tab {
                     .h(Tab::content_height(cx))
                     .px(DynamicSpacing::Base08.px(cx))
                     .gap(DynamicSpacing::Base04.rems(cx))
-                    .rounded_sm()
+                    .rounded_md()
                     .bg(pill_bg)
                     .when(!self.selected, |this| {
                         this.hover(|style| style.bg(hover_bg))
