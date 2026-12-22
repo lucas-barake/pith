@@ -6763,60 +6763,64 @@ impl GitPanel {
                         this.flex_1().min_h_0()
                     })
                     .child(
-                panel_editor_container(window, cx)
-                    .id("commit-editor-container")
-                    .when(self.commit_editor_layout.is_expanded(), |this| {
-                        this.flex_1().min_h_0()
-                    })
-                    .overflow_hidden()
-                    .rounded(px(10.))
-                    .border_1()
-                    .border_color(if title_exceeds_limit {
-                        cx.theme().status().warning_border
-                    } else {
-                        cx.theme().colors().border_variant
-                    })
-                    .when(!collapsed, |this| {
-                        this.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                            window.focus(&this.commit_editor.focus_handle(cx), cx);
-                        }))
-                        .child(
-                            h_flex()
-                                .size_full()
-                                .child(
-                                    div()
-                                        .pt_2()
-                                        .px_2()
-                                        .h_full()
-                                        .flex_grow_1()
-                                        .cursor_text()
-                                        .on_action(|&zed_actions::editor::MoveUp, _, cx| {
-                                            cx.stop_propagation();
-                                        })
-                                        .on_action(|&zed_actions::editor::MoveDown, _, cx| {
-                                            cx.stop_propagation();
-                                        })
-                                        .child(EditorElement::new(
-                                            &self.commit_editor,
-                                            panel_editor_style,
-                                        )),
-                                )
-                                .child(vertical_buttons),
-                        )
-                    })
-                    .child(
-                        h_flex()
-                            .id("commit-footer")
-                            .w_full()
-                            .p_1p5()
-                            .border_t_1()
-                            .when(editor_is_long, |el| {
-                                el.border_color(cx.theme().colors().border_variant)
+                        panel_editor_container(window, cx)
+                            .id("commit-editor-container")
+                            .when(self.commit_editor_layout.is_expanded(), |this| {
+                                this.flex_1().min_h_0()
                             })
-                            .justify_between()
-                            .child(toggle_commit_editor_button)
-                            .child(self.render_commit_button(cx)),
-                    ),
+                            .overflow_hidden()
+                            .rounded(px(10.))
+                            .border_1()
+                            .border_color(if title_exceeds_limit {
+                                cx.theme().status().warning_border
+                            } else {
+                                cx.theme().colors().border_variant
+                            })
+                            .when(!collapsed, |this| {
+                                this.on_click(cx.listener(
+                                    move |this, _: &ClickEvent, window, cx| {
+                                        window.focus(&this.commit_editor.focus_handle(cx), cx);
+                                    },
+                                ))
+                                .child(
+                                    h_flex()
+                                        .size_full()
+                                        .child(
+                                            div()
+                                                .pt_2()
+                                                .px_2()
+                                                .h_full()
+                                                .flex_grow_1()
+                                                .cursor_text()
+                                                .on_action(|&zed_actions::editor::MoveUp, _, cx| {
+                                                    cx.stop_propagation();
+                                                })
+                                                .on_action(
+                                                    |&zed_actions::editor::MoveDown, _, cx| {
+                                                        cx.stop_propagation();
+                                                    },
+                                                )
+                                                .child(EditorElement::new(
+                                                    &self.commit_editor,
+                                                    panel_editor_style,
+                                                )),
+                                        )
+                                        .child(vertical_buttons),
+                                )
+                            })
+                            .child(
+                                h_flex()
+                                    .id("commit-footer")
+                                    .w_full()
+                                    .p_1p5()
+                                    .border_t_1()
+                                    .when(editor_is_long, |el| {
+                                        el.border_color(cx.theme().colors().border_variant)
+                                    })
+                                    .justify_between()
+                                    .child(toggle_commit_editor_button)
+                                    .child(self.render_commit_button(cx)),
+                            ),
                     ),
             );
 
@@ -8692,7 +8696,9 @@ impl GitPanel {
             .when(selected && self.is_list_focused(window), |el| {
                 el.bg(cx.theme().colors().element_selected)
             })
-            .when(!(selected && self.is_list_focused(window)), |el| el.bg(base_bg))
+            .when(!(selected && self.is_list_focused(window)), |el| {
+                el.bg(base_bg)
+            })
             .hover(|s| s.bg(hover_bg))
             .active(|s| s.bg(active_bg))
             .child(
@@ -8936,7 +8942,9 @@ impl GitPanel {
             .when(selected && self.is_list_focused(window), |el| {
                 el.bg(cx.theme().colors().element_selected)
             })
-            .when(!(selected && self.is_list_focused(window)), |el| el.bg(base_bg))
+            .when(!(selected && self.is_list_focused(window)), |el| {
+                el.bg(base_bg)
+            })
             .hover(|s| s.bg(hover_bg))
             .active(|s| s.bg(active_bg))
             .child(name_row)

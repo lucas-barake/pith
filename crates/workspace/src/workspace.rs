@@ -10330,11 +10330,7 @@ impl Render for Workspace {
             && self.active_item(cx).is_some();
         let pad_zoomed_pane =
             self.centered_layout && self.zoomed.is_some() && self.zoomed_position.is_none();
-        let render_padding = |size| {
-            (size > 0.0).then(|| {
-                div().h_full().w(relative(size))
-            })
-        };
+        let render_padding = |size| (size > 0.0).then(|| div().h_full().w(relative(size)));
         let render_centered_paddings = |enabled: bool| {
             if !enabled {
                 return (None, None);
@@ -10554,9 +10550,7 @@ impl Render for Workspace {
                                                                 .flex_1()
                                                                 .when_some(
                                                                     centered_paddings.0,
-                                                                    |this, p| {
-                                                                        this.child(p)
-                                                                    },
+                                                                    |this, p| this.child(p),
                                                                 )
                                                                 .child(self.render_center(
                                                                     &pane_render_context,
@@ -10565,9 +10559,7 @@ impl Render for Workspace {
                                                                 ))
                                                                 .when_some(
                                                                     centered_paddings.1,
-                                                                    |this, p| {
-                                                                        this.child(p)
-                                                                    },
+                                                                    |this, p| this.child(p),
                                                                 ),
                                                         ),
                                                 )
@@ -10617,9 +10609,7 @@ impl Render for Workspace {
                                                                         .flex_1()
                                                                         .when_some(
                                                                             centered_paddings.0,
-                                                                            |this, p| {
-                                                                                this.child(p)
-                                                                            },
+                                                                            |this, p| this.child(p),
                                                                         )
                                                                         .child(self.render_center(
                                                                             &pane_render_context,
@@ -10628,9 +10618,7 @@ impl Render for Workspace {
                                                                         ))
                                                                         .when_some(
                                                                             centered_paddings.1,
-                                                                            |this, p| {
-                                                                                this.child(p)
-                                                                            },
+                                                                            |this, p| this.child(p),
                                                                         ),
                                                                 ),
                                                         ),
@@ -10680,9 +10668,7 @@ impl Render for Workspace {
                                                                         .flex_1()
                                                                         .when_some(
                                                                             centered_paddings.0,
-                                                                            |this, p| {
-                                                                                this.child(p)
-                                                                            },
+                                                                            |this, p| this.child(p),
                                                                         )
                                                                         .child(self.render_center(
                                                                             &pane_render_context,
@@ -10691,9 +10677,7 @@ impl Render for Workspace {
                                                                         ))
                                                                         .when_some(
                                                                             centered_paddings.1,
-                                                                            |this, p| {
-                                                                                this.child(p)
-                                                                            },
+                                                                            |this, p| this.child(p),
                                                                         ),
                                                                 ),
                                                         )
@@ -14512,10 +14496,7 @@ mod tests {
             });
         });
         cx.executor().run_until_parked();
-        assert_eq!(
-            cx.window_title().as_deref(),
-            Some("Pith — root1, root2")
-        );
+        assert_eq!(cx.window_title().as_deref(), Some("Pith — root1, root2"));
 
         let item = cx.new(|cx| {
             TestItem::new(cx).with_project_items(&[TestProjectItem::new_in_worktree(
@@ -17289,10 +17270,19 @@ mod tests {
             );
         };
         assert!(half_gap > px(0.));
-        assert_gap(editor.left() - workspace_bounds.left(), "editor to window edge");
-        assert_gap(editor.top() - workspace_bounds.top(), "editor to window top");
+        assert_gap(
+            editor.left() - workspace_bounds.left(),
+            "editor to window edge",
+        );
+        assert_gap(
+            editor.top() - workspace_bounds.top(),
+            "editor to window top",
+        );
         assert_gap(dock.left() - editor.right(), "editor to dock");
-        assert_gap(workspace_bounds.right() - dock.right(), "dock to window edge");
+        assert_gap(
+            workspace_bounds.right() - dock.right(),
+            "dock to window edge",
+        );
     }
 
     fn zoomed_padding_bounds(

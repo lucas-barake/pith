@@ -127,7 +127,9 @@ impl RenderOnce for Tab {
                     .gap(DynamicSpacing::Base04.rems(cx))
                     .rounded_sm()
                     .bg(pill_bg)
-                    .when(!self.selected, |this| this.hover(|style| style.bg(hover_bg)))
+                    .when(!self.selected, |this| {
+                        this.hover(|style| style.bg(hover_bg))
+                    })
                     .text_color(text_color)
                     .child(start_slot)
                     .children(self.children)

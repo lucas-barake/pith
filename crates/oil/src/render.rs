@@ -125,8 +125,9 @@ impl Oil {
         Some(match op {
             Op::Create { .. } => ("new".into(), Color::Created),
             Op::Copy { from, .. } => (format!("copy of {}", name_of(from)), Color::Created),
-            Op::Move { from, .. } if view.source(row)?.path.parent() == Some(view.dir())
-                && path.parent() == self.final_dir(view.dir()).as_deref() =>
+            Op::Move { from, .. }
+                if view.source(row)?.path.parent() == Some(view.dir())
+                    && path.parent() == self.final_dir(view.dir()).as_deref() =>
             {
                 (format!("was {}", name_of(from)), Color::Modified)
             }
