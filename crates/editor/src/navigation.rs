@@ -1,5 +1,31 @@
 use super::*;
 
+fn locations_title(
+    kind: &str,
+    preposition: &str,
+    locations: &std::collections::HashMap<Entity<Buffer>, Vec<Range<Point>>>,
+    cx: &App,
+) -> String {
+    let names = locations
+        .iter()
+        .flat_map(|(buffer, ranges)| iter::repeat(buffer).zip(ranges))
+        .map(|(buffer, range)| {
+            buffer
+                .read(cx)
+                .text_for_range(range.clone())
+                .collect::<String>()
+        })
+        .filter(|text| !text.contains('\n'))
+        .unique()
+        .take(3)
+        .join(", ");
+    if names.is_empty() {
+        kind.to_owned()
+    } else {
+        format!("{kind} {preposition} {names}")
+    }
+}
+
 impl Editor {
     pub fn move_left(&mut self, _: &MoveLeft, window: &mut Window, cx: &mut Context<Self>) {
         self.change_selections(Default::default(), window, cx, |s| {
@@ -1053,7 +1079,7 @@ impl Editor {
                 GoToDefinitionFallback::None => Ok(Navigated::No),
                 GoToDefinitionFallback::FindAllReferences => {
                     match editor.update_in(cx, |editor, window, cx| {
-                        editor.find_all_references(&FindAllReferences::default(), window, cx)
+                        editor.find_all_references(&FindAllReferences::others(), window, cx)
                     })? {
                         Some(references) => references.await,
                         None => Ok(Navigated::No),
@@ -1340,10 +1366,12 @@ impl Editor {
 
     /// Runs an LSP "find all references" query for the symbol under the cursor
     /// and returns the raw [`Location`]s. Unlike [`Self::find_all_references`],
-    /// this does not group the results or open any UI
+    /// this does not group the results or open any UI. The reference under the
+    /// cursor is only part of the results when `include_current` is set.
     pub fn find_all_references_locations(
         &mut self,
         project: &Entity<Project>,
+        include_current: bool,
         cx: &mut Context<Self>,
     ) -> Option<Task<Result<Vec<Location>>>> {
         let selection = self.selections.newest_anchor();
@@ -1355,9 +1383,20 @@ impl Editor {
 
         let (buffer, head) = multi_buffer.text_anchor_for_position(head, cx)?;
         let references = project.update(cx, |project, cx| project.references(&buffer, head, cx));
-        // Keep every reference, including the one under the cursor, to match the
-        // default `find_all_references` multibuffer (`always_open_multibuffer`).
-        Some(cx.spawn(async move |_, _| Ok(references.await?.unwrap_or_default())))
+        Some(cx.spawn(async move |editor, cx| {
+            let mut references = references.await?.unwrap_or_default();
+            if !include_current {
+                editor.update(cx, |_, cx| {
+                    let snapshot = buffer.read(cx).snapshot();
+                    references.retain(|location| {
+                        location.buffer != buffer
+                            || location.range.start.cmp(&head, &snapshot).is_gt()
+                            || location.range.end.cmp(&head, &snapshot).is_lt()
+                    });
+                })?;
+            }
+            Ok(references)
+        }))
     }
 
     pub fn find_all_references(
@@ -1499,24 +1538,7 @@ impl Editor {
             }
 
             workspace.update_in(cx, |workspace, window, cx| {
-                let target = locations
-                    .iter()
-                    .flat_map(|(k, v)| iter::repeat(k.clone()).zip(v))
-                    .map(|(buffer, location)| {
-                        buffer
-                            .read(cx)
-                            .text_for_range(location.clone())
-                            .collect::<String>()
-                    })
-                    .filter(|text| !text.contains('\n'))
-                    .unique()
-                    .take(3)
-                    .join(", ");
-                let title = if target.is_empty() {
-                    "References".to_owned()
-                } else {
-                    format!("References to {target}")
-                };
+                let title = locations_title("References", "to", &locations, cx);
                 let allow_preview = PreviewTabsSettings::get_global(cx)
                     .enable_preview_multibuffer_from_code_navigation;
                 Self::open_locations_in_multibuffer(
@@ -1784,24 +1806,7 @@ impl Editor {
                 };
                 let title = editor
                     .update_in(cx, |_, _, cx| {
-                        let target = locations
-                            .iter()
-                            .flat_map(|(k, v)| iter::repeat(k.clone()).zip(v))
-                            .map(|(buffer, location)| {
-                                buffer
-                                    .read(cx)
-                                    .text_for_range(location.clone())
-                                    .collect::<String>()
-                            })
-                            .filter(|text| !text.contains('\n'))
-                            .unique()
-                            .take(3)
-                            .join(", ");
-                        if target.is_empty() {
-                            tab_kind.to_owned()
-                        } else {
-                            format!("{tab_kind} for {target}")
-                        }
+                        locations_title(tab_kind, "for", &locations, cx)
                     })
                     .context("buffer title")?;
 
@@ -2185,6 +2190,37 @@ impl Editor {
             target: location,
         });
         self.navigate_to_hover_links(None, vec![link], origin, split, window, cx)
+    }
+
+    /// Opens `locations` together in one tab, titled like "References to name".
+    pub fn open_locations_in_tab(
+        workspace: &mut Workspace,
+        locations: Vec<Location>,
+        title_kind: &str,
+        title_preposition: &str,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        let locations = locations
+            .into_iter()
+            .map(|location| {
+                let range = location.range.to_point(location.buffer.read(cx));
+                (location.buffer, range)
+            })
+            .into_group_map();
+        let title = locations_title(title_kind, title_preposition, &locations, cx);
+        let allow_preview =
+            PreviewTabsSettings::get_global(cx).enable_preview_multibuffer_from_code_navigation;
+        Self::open_locations_in_multibuffer(
+            workspace,
+            locations,
+            title,
+            false,
+            allow_preview,
+            MultibufferSelectionMode::First,
+            window,
+            cx,
+        );
     }
 
     /// Opens a multibuffer with the given project locations in it.

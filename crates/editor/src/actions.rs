@@ -1025,6 +1025,8 @@ pub struct GoToTypeDefinition {
 #[action(namespace = editor)]
 #[serde(deny_unknown_fields)]
 pub struct FindAllReferences {
+    /// When false, leaves out the reference under the cursor and jumps straight
+    /// to the only other one when there is just one.
     #[serde(default = "default_true")]
     pub always_open_multibuffer: bool,
     /// Where to show the references. Falls back to the `lsp_results_location`
@@ -1037,6 +1039,16 @@ impl Default for FindAllReferences {
     fn default() -> Self {
         Self {
             always_open_multibuffer: true,
+            open_results_in: None,
+        }
+    }
+}
+
+impl FindAllReferences {
+    /// The references besides the one under the cursor.
+    pub fn others() -> Self {
+        Self {
+            always_open_multibuffer: false,
             open_results_in: None,
         }
     }

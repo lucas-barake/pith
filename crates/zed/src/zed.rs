@@ -6220,6 +6220,7 @@ pub(crate) mod tests {
                 "welcome",
                 "line_ending_selector",
                 "lsp_command_selector",
+                "lsp_locations",
                 "lsp_tool",
                 "markdown",
                 "menu",

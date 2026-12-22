@@ -47,4 +47,10 @@
       "ctrl-shift-enter": "text_finder::ToggleFoldAll",
     },
   },
+  {
+    "context": "LspLocationsPicker > Picker > Editor",
+    "bindings": {
+      "ctrl-alt-f": "lsp_locations::OpenInTab",
+    },
+  },
 ]

@@ -36280,10 +36280,18 @@ async fn test_goto_definition_with_find_all_references_fallback(cx: &mut TestApp
         let references = cx
             .lsp
             .set_request_handler::<lsp::request::References, _, _>(move |params, _| async move {
-                Ok(Some(vec![lsp::Location {
-                    uri: params.text_document_position.text_document.uri,
-                    range: lsp::Range::new(lsp::Position::new(0, 8), lsp::Position::new(0, 11)),
-                }]))
+                let uri = params.text_document_position.text_document.uri;
+                Ok(Some(
+                    [(0, 3, 6), (0, 8, 11)]
+                        .map(|(row, start, end)| lsp::Location {
+                            uri: uri.clone(),
+                            range: lsp::Range::new(
+                                lsp::Position::new(row, start),
+                                lsp::Position::new(row, end),
+                            ),
+                        })
+                        .to_vec(),
+                ))
             });
         (go_to_definition, references)
     };
