@@ -77,7 +77,8 @@ impl<D: PickerDelegate> Render for Picker<D> {
                     .border_1()
                     .border_color(colors.border_variant)
                     .shadow(vec![
-                        BoxShadow::new(px(0.), px(24.), hsla(0., 0., 0., 0.55)).blur_radius(px(64.)),
+                        BoxShadow::new(px(0.), px(24.), hsla(0., 0., 0., 0.55))
+                            .blur_radius(px(64.)),
                         BoxShadow::new(px(0.), px(6.), hsla(0., 0., 0., 0.35)).blur_radius(px(16.)),
                     ])
             })
