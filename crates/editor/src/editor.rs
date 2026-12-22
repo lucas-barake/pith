@@ -1120,6 +1120,7 @@ pub struct Editor {
     gutter_dimensions: GutterDimensions,
     style: Option<EditorStyle>,
     text_style_refinement: Option<TextStyleRefinement>,
+    transparent_background: bool,
     next_editor_action_id: EditorActionId,
     editor_actions: Rc<
         RefCell<BTreeMap<EditorActionId, Box<dyn Fn(&Editor, &mut Window, &mut Context<Self>)>>>,
@@ -2587,6 +2588,7 @@ impl Editor {
             serialize_selections: Task::ready(()),
             serialize_folds: Task::ready(()),
             text_style_refinement: None,
+            transparent_background: false,
             load_diff_task: None,
             diff_hunk_renderer: None,
             diff_hunk_action_target: None,
@@ -11634,6 +11636,12 @@ impl Editor {
         }
     }
 
+    /// Lets the surface behind the editor show through, for an editor placed on a floating card.
+    pub fn set_transparent_background(&mut self, cx: &mut Context<Self>) {
+        self.transparent_background = true;
+        cx.notify();
+    }
+
     fn create_style(&self, cx: &App) -> EditorStyle {
         let settings = ThemeSettings::get_global(cx);
 
@@ -11664,6 +11672,7 @@ impl Editor {
         }
 
         let background = match self.mode {
+            _ if self.transparent_background => cx.theme().system().transparent,
             EditorMode::SingleLine => cx.theme().system().transparent,
             EditorMode::AutoHeight { .. } => cx.theme().system().transparent,
             EditorMode::Full { .. } => cx.theme().colors().editor_background,

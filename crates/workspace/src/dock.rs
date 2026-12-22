@@ -16,7 +16,7 @@ use gpui::{
 use serde::{Deserialize, Serialize};
 use settings::{Settings, SettingsStore, TerminalDockPosition};
 use std::sync::Arc;
-use ui::{ContextMenu, CornerMask, CountBadge, IconButton, Tooltip, prelude::*, right_click_menu};
+use ui::{ContextMenu, CountBadge, IconButton, Tooltip, prelude::*, right_click_menu};
 use util::ResultExt as _;
 
 pub(crate) const RESIZE_HANDLE_SIZE: Pixels = px(6.);
@@ -1322,14 +1322,19 @@ impl Render for Dock {
 
             div()
                 .id("dock-panel")
-                .debug_selector(|| "dock_island".into())
+                .debug_selector(|| "dock_region".into())
                 .key_context(dispatch_context)
                 .track_focus(&self.focus_handle(cx))
                 .focus_follows_mouse(WorkspaceSettings::get_global(cx).focus_follows_mouse, cx)
                 .relative()
                 .flex()
-                .rounded_lg()
                 .bg(cx.theme().colors().panel_background)
+                .border_color(cx.theme().colors().border)
+                .map(|this| match self.position() {
+                    DockPosition::Left => this.border_r_1(),
+                    DockPosition::Right => this.border_l_1(),
+                    DockPosition::Bottom => this.border_t_1(),
+                })
                 .overflow_hidden()
                 .map(|this| match self.position().axis() {
                     // Width and height are always set on the workspace wrapper in
@@ -1350,7 +1355,6 @@ impl Render for Dock {
                                 .cached(StyleRefinement::default().v_flex().size_full()),
                         ),
                 )
-                .child(CornerMask::new(cx.theme().colors().background))
                 .when(self.resizable(cx), |this| {
                     this.child(create_resize_handle())
                 })

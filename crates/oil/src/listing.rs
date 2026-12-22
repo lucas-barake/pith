@@ -229,6 +229,7 @@ impl Listing {
             editor.set_current_line_highlight(Some(CurrentLineHighlight::None));
             editor.disable_scrollbars_and_minimap(window, cx);
             editor.set_completion_provider(None);
+            editor.set_transparent_background(cx);
             editor
         });
         let subscriptions = [

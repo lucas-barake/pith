@@ -6398,11 +6398,12 @@ impl EditorElement {
                                 cx.theme().colors().scrollbar_thumb_background
                             }
                         };
+                        let pill = thumb_bounds.inset(ScrollbarLayout::THUMB_INSET);
                         window.paint_quad(quad(
-                            thumb_bounds,
-                            Corners::default(),
+                            pill,
+                            Corners::all(pill.size.width.min(pill.size.height) / 2.),
                             scrollbar_thumb_color,
-                            scrollbar_edges,
+                            Edges::default(),
                             cx.theme().colors().scrollbar_thumb_border,
                             BorderStyle::Solid,
                         ));
@@ -9820,7 +9821,7 @@ impl Element for EditorElement {
                         scroll_position,
                         scroll_pixel_position,
                         edit_prediction_popover_origin,
-                        text_hitbox.bounds.right(),
+                        text_hitbox.bounds.right() - style.scrollbar_width,
                         start_row,
                         line_height,
                         em_width,
@@ -10808,6 +10809,7 @@ struct ScrollbarLayout {
 
 impl ScrollbarLayout {
     const BORDER_WIDTH: Pixels = px(1.0);
+    const THUMB_INSET: Pixels = px(3.0);
     const LINE_MARKER_HEIGHT: Pixels = px(2.0);
     const MIN_MARKER_HEIGHT: Pixels = px(5.0);
     const MIN_THUMB_SIZE: Pixels = px(25.0);

@@ -7,15 +7,15 @@ pub const MACOS_SDK_26_OR_LATER: bool = cfg!(macos_sdk_26_or_later);
 //
 // Magic number: There is one extra pixel of padding on the left side due to
 // the 1px border around the window on macOS apps.
-pub const TRAFFIC_LIGHT_PADDING: f32 = if MACOS_SDK_26_OR_LATER { 78. } else { 71. };
+pub const TRAFFIC_LIGHT_PADDING: f32 = if MACOS_SDK_26_OR_LATER { 86. } else { 79. };
 
 /// Returns the platform-appropriate title bar height.
 ///
 /// On Windows, this returns a fixed height of 32px.
-/// On other platforms, it scales with the window's rem size (1.75x) with a minimum of 34px.
+/// On other platforms, it scales with the window's rem size (3x) with a minimum of 44px.
 #[cfg(not(target_os = "windows"))]
 pub fn platform_title_bar_height(window: &Window) -> Pixels {
-    (1.75 * window.rem_size()).max(px(34.))
+    (3. * window.rem_size()).max(px(44.))
 }
 
 #[cfg(target_os = "windows")]

@@ -37,12 +37,14 @@ use settings::{Settings as _, SettingsStore};
 use std::path::Path;
 use theme::ActiveTheme;
 use ui::{
-    ButtonLike, ContextMenu, IconWithIndicator, Indicator, PopoverMenu, TintColor, Tooltip,
-    prelude::*, utils::platform_title_bar_height,
+    ButtonLike, ContextMenu, IconButtonShape, IconWithIndicator, Indicator, PopoverMenu, TintColor,
+    Tooltip, prelude::*, utils::platform_title_bar_height,
 };
 use update_version::UpdateVersion;
 use util::ResultExt;
-use workspace::{AccessibleMode, MultiWorkspace, ToggleWorktreeSecurity, Workspace};
+use workspace::{
+    AccessibleMode, MultiWorkspace, ToggleWorktreeSecurity, Workspace, dock::DockPosition,
+};
 
 use zed_actions::OpenRemote;
 
@@ -291,9 +293,7 @@ impl Render for TitleBar {
             .and_then(|pane| {
                 pane.update(cx, |pane, cx| pane.render_tab_bar_in_title_bar(window, cx))
             });
-        let capsule_centered = title_bar_tabs.is_none();
-
-        let project_capsule = render_project_items.then(|| {
+        let breadcrumb = render_project_items.then(|| {
             let project_name = title_bar_settings.show_project_items.then(|| {
                 self.render_project_name(project_name, window, cx)
                     .into_any_element()
@@ -301,25 +301,20 @@ impl Render for TitleBar {
             let worktree = repository
                 .filter(|_| is_git_enabled)
                 .and_then(|_| self.render_worktree(linked_worktree_name, cx));
-            let show_divider = project_name.is_some() && worktree.is_some();
-            self.render_project_capsule(
-                project_name,
-                show_divider,
-                worktree,
-                capsule_centered,
-                window,
-                cx,
-            )
+            h_flex()
+                .flex_none()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .children(project_name)
+                .when_some(worktree, |this, worktree| {
+                    this.child(render_breadcrumb_separator()).child(worktree)
+                })
+                .when(title_bar_tabs.is_some(), |this| {
+                    this.child(render_breadcrumb_separator())
+                })
         });
 
-        let (centered_capsule, inline_capsule) = if capsule_centered {
-            (project_capsule, None)
-        } else {
-            (None, project_capsule)
-        };
-
         let right_items = h_flex()
-            .pr_1()
+            .pr_2()
             .gap_1()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(self.update_version.clone())
@@ -329,6 +324,7 @@ impl Render for TitleBar {
                     .and_then(|workspace| run_script::render_button(workspace.read(cx), cx)),
             )
             .child(Self::render_record_mode_button(cx))
+            .children(self.render_dock_toggles(cx))
             .when(TitleBarSettings::get_global(cx).show_user_menu, |this| {
                 this.child(self.render_user_menu_button(cx))
             });
@@ -339,25 +335,20 @@ impl Render for TitleBar {
                 .w_full()
                 .h_full()
                 .justify_between()
-                .children(centered_capsule)
                 .child(left_items)
-                .when_some(title_bar_tabs, |this, tabs| {
-                    // Tabs take mouse presses for themselves (dragging a tab must
-                    // not move the window); the gap after them stays draggable.
-                    this.child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .h_full()
-                            .mr_6()
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(tabs),
-                    )
-                })
+                .children(breadcrumb)
+                .child(div().flex_1().min_w_0().h_full().mr_6().when_some(
+                    title_bar_tabs,
+                    |this, tabs| {
+                        // Tabs take mouse presses for themselves (dragging a tab must
+                        // not move the window); the gap after them stays draggable.
+                        this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .child(tabs)
+                    },
+                ))
                 .when(title_bar_settings.show_onboarding_banner, |this| {
                     this.children(self.banner.clone())
                 })
-                .children(inline_capsule)
                 .child(right_items)
                 .into_any_element(),
         );
@@ -636,59 +627,48 @@ impl TitleBar {
         )
     }
 
-    /// Lays the project and branch out as one capsule centered on the window
-    /// rather than on the space left of the traffic lights.
-    fn render_project_capsule(
-        &self,
-        project_name: Option<AnyElement>,
-        show_divider: bool,
-        worktree: Option<AnyElement>,
-        centered: bool,
-        window: &Window,
-        cx: &App,
-    ) -> AnyElement {
-        let colors = cx.theme().colors();
-        let traffic_light_offset = if cfg!(target_os = "macos")
-            && !window.is_fullscreen()
-            && !window.is_simple_fullscreen()
-        {
-            px(ui::utils::TRAFFIC_LIGHT_PADDING)
-        } else {
-            px(0.)
+    fn render_dock_toggles(&self, cx: &App) -> Vec<AnyElement> {
+        let Some(workspace) = self.workspace.upgrade() else {
+            return Vec::new();
         };
-
-        let capsule = h_flex()
-            .id("title-bar-project-capsule")
-            .flex_none()
-            .h_6()
-            .min_w(rems(14.))
-            .px_1()
-            .gap_1()
-            .justify_center()
-            .rounded_lg()
-            .bg(colors.element_background)
-            .border_1()
-            .border_color(colors.border_variant.opacity(0.6))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .children(project_name.map(|name| div().flex_1().child(name)))
-            .when(show_divider, |this| {
-                this.child(div().w_px().h_3().bg(colors.border_variant))
-            })
-            .children(worktree);
-
-        if !centered {
-            return capsule.into_any_element();
-        }
-
-        h_flex()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left(-traffic_light_offset)
-            .right_0()
-            .justify_center()
-            .child(capsule)
-            .into_any_element()
+        let workspace = workspace.read(cx);
+        [
+            (
+                "toggle_bottom_dock",
+                workspace.bottom_dock(),
+                DockPosition::Bottom,
+                IconName::PanelBottom,
+                "Toggle Bottom Panel",
+                workspace::ToggleBottomDock.boxed_clone(),
+            ),
+            (
+                "toggle_right_dock",
+                workspace.right_dock(),
+                DockPosition::Right,
+                IconName::PanelRight,
+                "Toggle Right Panel",
+                workspace::ToggleRightDock.boxed_clone(),
+            ),
+        ]
+        .into_iter()
+        .filter(|(_, dock, ..)| dock.read(cx).panels_len() > 0)
+        .map(|(id, dock, position, icon, tooltip, action)| {
+            let workspace = self.workspace.clone();
+            IconButton::new(id, icon)
+                .shape(IconButtonShape::Square)
+                .toggle_state(dock.read(cx).is_open())
+                .selected_style(ButtonStyle::Tinted(TintColor::Accent))
+                .tooltip(move |_, cx| Tooltip::for_action(tooltip, action.as_ref(), cx))
+                .on_click(move |_, window, cx| {
+                    workspace
+                        .update(cx, |workspace, cx| {
+                            workspace.toggle_dock(position, window, cx)
+                        })
+                        .log_err();
+                })
+                .into_any_element()
+        })
+        .collect()
     }
 
     pub fn render_restricted_mode(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -770,7 +750,6 @@ impl TitleBar {
             .unwrap_or_default();
 
         PopoverMenu::new("recent-projects-menu")
-            .full_width(true)
             .menu(move |window, cx| {
                 Some(recent_projects::RecentProjects::popover(
                     workspace.clone(),
@@ -783,8 +762,6 @@ impl TitleBar {
             })
             .trigger_with_tooltip(
                 Button::new("project_name_trigger", display_name)
-                    .full_width()
-                    .label_size(LabelSize::Small)
                     .tab_index(0isize)
                     .start_icon(
                         Icon::new(IconName::Folder)
@@ -815,8 +792,6 @@ impl TitleBar {
 
         let settings = TitleBarSettings::get_global(cx);
 
-        let worktree_label: SharedString = linked_worktree_name.unwrap_or_else(|| "main".into());
-
         let (creation_in_progress, is_switch) = self
             .workspace
             .upgrade()
@@ -826,6 +801,11 @@ impl TitleBar {
             })
             .unwrap_or((None, false));
         let is_creating = creation_in_progress.is_some();
+        // The main checkout has no name of its own, and calling it "main" reads as the branch.
+        if linked_worktree_name.is_none() && !is_creating {
+            return None;
+        }
+        let worktree_label: SharedString = linked_worktree_name.unwrap_or_else(|| "main".into());
 
         let display_label: SharedString = if let Some(ref name) = creation_in_progress {
             if is_switch {
@@ -905,7 +885,7 @@ impl TitleBar {
                 ButtonLike::new("user-menu")
                     .aria_label("User menu")
                     .tab_index(0isize)
-                    .child(Icon::new(IconName::ChevronDown).size(IconSize::Small)),
+                    .child(Icon::new(IconName::Ellipsis).size(IconSize::Small)),
             )
             .menu(move |window, cx| {
                 ContextMenu::build(window, cx, |menu, _, _cx| {
@@ -951,6 +931,10 @@ impl TitleBar {
     }
 }
 
+fn render_breadcrumb_separator() -> impl IntoElement {
+    div().px_1().child(Label::new("/").color(Color::Muted))
+}
+
 fn delta_checkout_identity<'a>(
     worktree_paths: &'a WorktreePaths,
     folder_path: &Path,
@@ -974,6 +958,7 @@ mod tests {
     };
     use platform_title_bar::SidebarWindowControls;
     use settings::{SidebarSide, TitleBarVisibility};
+    use workspace::dock::test::TestPanel;
 
     #[gpui::test]
     async fn test_title_bar_visibility(cx: &mut TestAppContext) {
@@ -1138,6 +1123,51 @@ mod tests {
                 Some((source.to_path_buf(), SharedString::from("thread-alpha")))
             ]
         );
+    }
+
+    #[gpui::test]
+    async fn test_panel_buttons_follow_the_docks_that_have_panels(cx: &mut TestAppContext) {
+        let (workspace, cx) = init_test(TitleBarVisibility::Always, cx).await;
+        assert!(cx.debug_bounds("ICON-PanelRight").is_none());
+
+        workspace.update_in(cx, |workspace, window, cx| {
+            let panel = cx.new(|cx| TestPanel::new(DockPosition::Right, 100, cx));
+            workspace.add_panel(panel, window, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("ICON-PanelBottom").is_none());
+
+        let is_open = |cx: &mut VisualTestContext| {
+            workspace.read_with(cx, |workspace, cx| {
+                workspace.right_dock().read(cx).is_open()
+            })
+        };
+        assert!(!is_open(cx));
+        for expected in [true, false] {
+            let button = cx.debug_bounds("ICON-PanelRight").unwrap();
+            cx.simulate_click(button.center(), gpui::Modifiers::none());
+            assert_eq!(is_open(cx), expected);
+        }
+    }
+
+    #[gpui::test]
+    async fn test_worktree_button_only_names_linked_worktrees(cx: &mut TestAppContext) {
+        let (workspace, cx) = init_test(TitleBarVisibility::Always, cx).await;
+        let title_bar = workspace.read_with(cx, |workspace, _| {
+            workspace
+                .titlebar_item()
+                .unwrap()
+                .downcast::<TitleBar>()
+                .unwrap()
+        });
+        title_bar.update(cx, |title_bar, cx| {
+            assert!(title_bar.render_worktree(None, cx).is_none());
+            assert!(
+                title_bar
+                    .render_worktree(Some("feature".into()), cx)
+                    .is_some()
+            );
+        });
     }
 
     async fn init_test(

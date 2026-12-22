@@ -202,6 +202,8 @@ pub enum IconName {
     PageDown,
     PageUp,
     Paperclip,
+    PanelBottom,
+    PanelRight,
     Pencil,
     PencilUnavailable,
     Person,

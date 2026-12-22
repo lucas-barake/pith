@@ -5,15 +5,15 @@ use crate::prelude::*;
 
 fn elevated<E: Styled>(this: E, cx: &App, index: ElevationIndex) -> E {
     this.bg(cx.theme().colors().elevated_surface_background)
-        .rounded_lg()
+        .rounded(index.corner_radius())
         .border_1()
-        .border_color(cx.theme().colors().border_variant)
+        .border_color(ElevationIndex::outline_color(cx))
         .shadow(index.shadow(cx))
 }
 
 fn elevated_borderless<E: Styled>(this: E, cx: &mut App, index: ElevationIndex) -> E {
     this.bg(cx.theme().colors().elevated_surface_background)
-        .rounded_lg()
+        .rounded(index.corner_radius())
         .shadow(index.shadow(cx))
 }
 

@@ -1,7 +1,9 @@
 use std::fmt::{self, Display, Formatter};
 
-use gpui::{App, BoxShadow, Hsla, hsla, px};
+use gpui::{App, BoxShadow, Hsla, Rems, hsla, px};
 use theme::{ActiveTheme, Appearance};
+
+use crate::rems_from_px;
 
 /// Today, elevation is primarily used to add shadows to elements, and set the correct background for elements like buttons.
 ///
@@ -49,19 +51,21 @@ impl ElevationIndex {
             ElevationIndex::ElevatedSurface => vec![
                 BoxShadow::new(
                     px(0.),
-                    px(2.),
-                    hsla(0., 0., 0., if is_light { 0.06 } else { 0.16 }),
+                    px(6.),
+                    hsla(0., 0., 0., if is_light { 0.12 } else { 0.85 }),
                 )
-                .blur_radius(px(8.)),
+                .blur_radius(px(28.))
+                .spread_radius(px(if is_light { -8. } else { 6. })),
             ],
 
             ElevationIndex::ModalSurface => vec![
                 BoxShadow::new(
                     px(0.),
-                    px(4.),
-                    hsla(0., 0., 0., if is_light { 0.08 } else { 0.22 }),
+                    px(12.),
+                    hsla(0., 0., 0., if is_light { 0.16 } else { 0.9 }),
                 )
-                .blur_radius(px(16.)),
+                .blur_radius(px(56.))
+                .spread_radius(px(if is_light { -12. } else { 16. })),
                 BoxShadow::new(
                     px(0.),
                     px(1.),
@@ -71,6 +75,20 @@ impl ElevationIndex {
             ],
 
             _ => vec![],
+        }
+    }
+
+    /// Returns the outline of a floating surface. It is brighter than the dividers inside the
+    /// surface, because themes may give the surface the same background as the editor behind it.
+    pub fn outline_color(cx: &App) -> Hsla {
+        cx.theme().colors().text.opacity(0.22)
+    }
+
+    /// Returns the corner radius for a surface at the given elevation index.
+    pub fn corner_radius(self) -> Rems {
+        match self {
+            ElevationIndex::ModalSurface => rems_from_px(14_f32),
+            _ => rems_from_px(10_f32),
         }
     }
 

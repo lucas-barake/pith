@@ -150,7 +150,7 @@ impl Render for StatusBar {
             .justify_between()
             .gap(DynamicSpacing::Base16.rems(cx))
             .px(DynamicSpacing::Base12.rems(cx))
-            .py(DynamicSpacing::Base02.rems(cx))
+            .py(DynamicSpacing::Base04.rems(cx))
             .bg(cx.theme().colors().status_bar_background)
             .map(|el| match window.window_decorations() {
                 Decorations::Server => el,
