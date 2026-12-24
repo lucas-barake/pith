@@ -119,6 +119,10 @@ rm -rf "$install_path"
 ditto "$app" "$install_path"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$install_path"
 
+# Agents and terminals run the app through this command.
+mkdir -p "$HOME/.local/bin"
+ln -sf "${install_path}/Contents/MacOS/cli" "$HOME/.local/bin/pith"
+
 # First install only: start from the user's Zed configuration (settings, keymap, tasks, themes).
 config_dir="$HOME/.config/pith"
 if [[ ! -e "$config_dir" && -d "$HOME/.config/zed" ]]; then

@@ -12,8 +12,8 @@ mod completions;
 use crate::completions::Shell;
 
 use anyhow::{Context as _, Result};
-use clap::{CommandFactory, Parser};
-use cli::{CliRequest, CliResponse, IpcHandshake, ipc::IpcOneShotServer};
+use clap::{CommandFactory, Parser, Subcommand};
+use cli::{CliRequest, CliResponse, IpcHandshake, ReviewThread, ipc::IpcOneShotServer};
 use parking_lot::Mutex;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -50,6 +50,8 @@ trait InstalledApp {
 #[command(
     name = "pith",
     disable_version_flag = true,
+    disable_help_subcommand = true,
+    args_conflicts_with_subcommands = true,
     before_help = "The Pith CLI binary.
 This CLI is a separate binary that invokes Pith.
 
@@ -61,10 +63,14 @@ Examples:
     `pith path-to-your-project`
           Open your project in Pith
     `pith -n path-to-file`
-          Open file/folder in a new window",
+          Open file/folder in a new window
+    `pith review`
+          Show the changes of the current branch, file by file",
     after_help = "To read from stdin, append '-', e.g. 'ps axf | pith -'"
 )]
 struct Args {
+    #[command(subcommand)]
+    command: Option<Command>,
     /// Wait for all of the given paths to be opened/closed before exiting.
     ///
     /// When opening a directory, waits until the created window is closed.
@@ -93,7 +99,7 @@ struct Args {
         not(any(target_os = "windows", target_os = "macos")),
         doc = "`$XDG_DATA_HOME/pith`."
     )]
-    #[arg(long, value_name = "DIR", value_hint = clap::ValueHint::DirPath)]
+    #[arg(long, global = true, value_name = "DIR", value_hint = clap::ValueHint::DirPath)]
     user_data_dir: Option<String>,
     /// The paths to open in Pith (space-separated).
     ///
@@ -107,7 +113,7 @@ struct Args {
     #[arg(long)]
     foreground: bool,
     /// Custom path to Pith.app or the pith binary
-    #[arg(long)]
+    #[arg(long, global = true)]
     zed: Option<PathBuf>,
     /// Run Pith in dev-server mode
     #[arg(long)]
@@ -157,6 +163,86 @@ struct Args {
     /// by having Pith act like netcat communicating over a Unix socket.
     #[arg(long, hide = true)]
     askpass: Option<String>,
+}
+
+#[derive(Subcommand, Debug)]
+enum Command {
+    /// Show the changes of a checkout to the user, file by file.
+    Review(ReviewArgs),
+}
+
+#[derive(clap::Args, Debug)]
+#[command(
+    long_about = "Shows the changes of a checkout to the user, file by file: commits since the \
+branch was created, uncommitted changes, and new files. The view follows the files as they \
+change, and works in linked worktrees. Test files are hidden unless --tests is given.
+
+The user can comment on lines and send the comments to the T3 Code thread that ran this command.
+
+Patterns are relative to the top folder of the checkout. `src/cluster` is a file or everything in \
+a folder, `bootstrap` and `*.ts` match at any depth, and `/README.md` only at the top.
+
+Running the command again replaces the patterns and keeps the user's comments.",
+    after_help = "Examples:
+    pith review
+    pith review ~/src/app/.worktrees/cluster --base main
+    pith review --include src/main.ts --include src/cluster/bootstrap --exclude '*Live.ts'"
+)]
+struct ReviewArgs {
+    /// Any path in the checkout to review.
+    #[arg(default_value = ".", value_hint = clap::ValueHint::AnyPath)]
+    path: PathBuf,
+    /// Branch or commit to compare with, or HEAD for uncommitted changes only.
+    /// By default, the main branch that the current branch started from.
+    #[arg(long, value_name = "REF")]
+    base: Option<String>,
+    /// Show only files that match. Can be repeated, and files are listed in the order of the patterns.
+    #[arg(long, value_name = "PATTERN")]
+    include: Vec<String>,
+    /// Leave out files that match, even when they are included. Can be repeated.
+    #[arg(long, value_name = "PATTERN")]
+    exclude: Vec<String>,
+    /// Show test files as well.
+    #[arg(long)]
+    tests: bool,
+    /// T3 Code thread that receives the comments. By default, the thread that runs this command.
+    #[arg(long, value_name = "ID")]
+    thread: Option<String>,
+}
+
+impl ReviewArgs {
+    fn into_request(self) -> Result<CliRequest> {
+        let path = self
+            .path
+            .canonicalize()
+            .with_context(|| format!("can't open {}", self.path.display()))?;
+        // In a linked worktree `.git` is a file.
+        let root = path
+            .ancestors()
+            .find(|ancestor| ancestor.join(".git").exists())
+            .with_context(|| format!("{} is not in a Git repository", path.display()))?
+            .to_path_buf();
+        let thread = self
+            .thread
+            .or_else(|| env::var("T3CODE_THREAD_ID").ok())
+            .map(|id| ReviewThread {
+                id,
+                cli: env::var("T3CODE_CLI_PATH").unwrap_or_else(|_| {
+                    util::paths::home_dir()
+                        .join(".t3/bin/t3")
+                        .to_string_lossy()
+                        .into_owned()
+                }),
+            });
+        Ok(CliRequest::Review {
+            root,
+            base: self.base,
+            include: self.include,
+            exclude: self.exclude,
+            show_tests: self.tests,
+            thread,
+        })
+    }
 }
 
 /// Returns whether a `--diff` argument refers to an existing path, allowing a
@@ -279,6 +365,54 @@ mod tests {
                 SanitizedPath::new(Path::new(&$right))
             )
         };
+    }
+
+    #[test]
+    fn test_review_command() {
+        let args = Args::try_parse_from([
+            "pith",
+            "review",
+            "--include",
+            "src/a",
+            "--include",
+            "src/b",
+            "--exclude",
+            "*.ts",
+        ])
+        .unwrap();
+        let Some(Command::Review(review)) = args.command else {
+            panic!("expected the review command");
+        };
+        assert_eq!(review.include, ["src/a", "src/b"]);
+        assert_eq!(review.exclude, ["*.ts"]);
+        assert_eq!(review.path, Path::new("."));
+
+        let args = Args::try_parse_from(["pith", "./review", "file.rs"]).unwrap();
+        assert!(args.command.is_none());
+        assert_eq!(args.paths_with_position, ["./review", "file.rs"]);
+        let args = Args::try_parse_from(["pith", "-n", "file.rs"]).unwrap();
+        assert_eq!(args.paths_with_position, ["file.rs"]);
+    }
+
+    #[test]
+    fn test_review_finds_the_top_of_a_linked_worktree() {
+        let tree = TempTree::new(json!({
+            ".git": {},
+            "worktree": { ".git": "gitdir: elsewhere", "src": { "a.rs": "" } },
+        }));
+        let request = |path: &str| {
+            let path = tree.path().join(path);
+            let args = Args::try_parse_from(["pith".into(), "review".into(), path]).unwrap();
+            let Some(Command::Review(review)) = args.command else {
+                panic!("expected the review command");
+            };
+            review.into_request()
+        };
+        let CliRequest::Review { root, .. } = request("worktree/src/a.rs").unwrap() else {
+            panic!("expected a review request");
+        };
+        assert_eq!(root, tree.path().join("worktree").canonicalize().unwrap());
+        assert!(request("missing").is_err());
     }
 
     fn cwd() -> PathBuf {
@@ -541,6 +675,11 @@ fn run() -> Result<()> {
         std::process::exit(status.code().unwrap_or(1));
     }
 
+    let command_request = match args.command {
+        Some(Command::Review(review)) => Some(review.into_request()?),
+        None => None,
+    };
+
     let (server, server_name) =
         IpcOneShotServer::<IpcHandshake>::new().context("Handshake before Pith spawn")?;
     let url = format!("zed-cli://{server_name}");
@@ -691,7 +830,9 @@ fn run() -> Result<()> {
                     cwd: env::current_dir().ok(),
                 };
 
-                tx.send(if args.debug_state {
+                tx.send(if let Some(request) = command_request {
+                    request
+                } else if args.debug_state {
                     CliRequest::DebugState
                 } else {
                     open_request

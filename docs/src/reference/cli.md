@@ -208,6 +208,23 @@ Specify a custom path to the Zed application or binary:
 zed --zed /path/to/Zed.app myfile.txt
 ```
 
+## Review {#review}
+
+`pith review` opens the [review](../git.md#review) of a repository or linked worktree and prints which files it shows:
+
+```sh
+pith review
+pith review ~/src/app/.worktrees/cluster --include 'src/cluster/bootstrap' --exclude '*.gen.ts'
+```
+
+- `--base <REF>`: Compare with this branch or commit instead of where the branch started
+- `--include <PATTERN>`: Show only these files, in this order. Repeatable
+- `--exclude <PATTERN>`: Leave these files out. Repeatable, and wins over `--include`
+- `--tests`: Show test files too
+- `--thread <ID>`: The T3 Code thread that receives the comments. Defaults to the thread the command runs in
+
+A pattern is a file, a folder, or a glob. Without a slash it matches at any depth, with one it is relative to the top of the repository.
+
 ## Reading from Standard Input
 
 Read content from stdin by passing `-` as the path:

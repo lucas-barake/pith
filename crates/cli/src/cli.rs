@@ -74,6 +74,24 @@ pub enum CliRequest {
     },
     /// Print a diagnostic snapshot of the app's GPUI and platform state.
     DebugState,
+    /// Show the changes of a checkout to the user, file by file.
+    Review {
+        /// The top folder of the checkout.
+        root: PathBuf,
+        base: Option<String>,
+        include: Vec<String>,
+        exclude: Vec<String>,
+        show_tests: bool,
+        thread: Option<ReviewThread>,
+    },
+}
+
+/// The T3 Code thread that receives the comments of a review.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ReviewThread {
+    pub id: String,
+    /// The `t3` command that reaches the thread.
+    pub cli: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

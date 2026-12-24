@@ -108,6 +108,15 @@ See [Configuring Zed](./configuring-zed.md) for more about the Settings Editor.
 
 You can switch between modes at any time. Your preference applies to [Project Diff](#project-diff), [File History](#file-history), and [Stash Diff View](#stash-diff-view). These diff views function as [multibuffers](./multibuffers.md), allowing you to edit multiple excerpts simultaneously.
 
+## Review {#review}
+
+The review shows everything a branch changed since it started: commits, uncommitted changes, and untracked files. It opens one file at a time and follows the files as they change, in linked worktrees too. Open it with the **Review** button in the title bar, {#action git::Review}, or [`pith review`](./reference/cli.md#review) in a terminal.
+
+- **Tests are hidden.** The list says how many, and can show them. The [`git.review`](./reference/all-settings.md#git-review) setting holds the default and the patterns.
+- **Moving around.** {#action editor::GoToHunk} and {#action editor::GoToPreviousHunk} continue into the next and previous file. {#action review::MarkViewedAndContinue} ({#kb review::MarkViewedAndContinue}) checks a file off. A checked file that changes again loses its mark.
+- **Comments.** Click the `+` next to a line, drag over several lines, or use {#action review::AddComment} ({#kb review::AddComment}). Comments are kept until they are sent or deleted.
+- **Send to T3.** {#action review::SendComments} ({#kb review::SendComments}) sends every comment, with its file, lines, and code, to the T3 Code thread that opened the review. Without a thread, the comments can be copied.
+
 ## File History
 
 File History shows the commit history for an individual file. Each entry displays the commit's author, timestamp, and message. Selecting a commit opens a diff view filtered to show only the changes made to that file in that commit.

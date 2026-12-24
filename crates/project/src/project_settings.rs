@@ -28,7 +28,12 @@ use settings::{
 };
 use std::{cell::OnceCell, collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 use task::{DebugTaskFile, TaskTemplates, VsCodeDebugTaskFile, VsCodeTaskFile};
-use util::{ResultExt, rel_path::RelPath, serde::default_true};
+use util::{
+    ResultExt,
+    paths::{PathMatcher, PathStyle},
+    rel_path::RelPath,
+    serde::default_true,
+};
 use worktree::{PathChange, UpdatedEntriesSet, Worktree, WorktreeId};
 
 use crate::{
@@ -486,6 +491,8 @@ pub struct GitSettings {
     pub branch_picker: BranchPickerSettings,
     /// Stash picker configuration.
     pub stash_picker: StashPickerSettings,
+    /// What a review leaves out.
+    pub review: ReviewSettings,
     /// How hunks are displayed visually in the editor.
     ///
     /// Default: staged_hollow
@@ -511,6 +518,12 @@ pub struct GitSettings {
     pub worktree_directory: String,
     /// Settings for automatically fetching the default branch's remote and the current branch's upstream remote.
     pub auto_fetch: AutoFetchSettings,
+}
+
+#[derive(Clone, Debug)]
+pub struct ReviewSettings {
+    pub hide_test_files: bool,
+    pub test_files: PathMatcher,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -796,6 +809,17 @@ impl Settings for ProjectSettings {
             },
             stash_picker: StashPickerSettings {
                 date_style: git.stash_picker.unwrap().date_style.unwrap(),
+            },
+            review: {
+                let review = git.review.as_ref().unwrap();
+                ReviewSettings {
+                    hide_test_files: review.hide_test_files.unwrap(),
+                    test_files: PathMatcher::new_lenient(
+                        &review.test_files.as_ref().unwrap().0,
+                        PathStyle::Unix,
+                        |error| log::error!("git.review.test_files: {error}"),
+                    ),
+                }
             },
             hunk_style: git.hunk_style.unwrap(),
             diff_base: git.diff_base.unwrap_or_default(),

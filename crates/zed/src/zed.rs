@@ -6247,6 +6247,7 @@ pub(crate) mod tests {
                 "projects",
                 "recent_projects",
                 "remote_debug",
+                "review",
                 "run_script",
                 "search",
                 "settings_editor",
