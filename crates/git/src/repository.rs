@@ -1098,6 +1098,18 @@ pub trait GitRepository: Send + Sync {
         include_remote_name: bool,
     ) -> BoxFuture<'_, Result<Option<SharedString>>>;
 
+    /// The default branch that the checked out branch forked from most
+    /// recently, looking at every remote rather than only `origin`. Falls back
+    /// to `HEAD` when there is no other branch to compare with.
+    fn fork_base(&self) -> BoxFuture<'_, Result<SharedString>>;
+
+    /// Lines added and removed per tracked file between the merge base with
+    /// `base` and the files on disk.
+    fn diff_stat_since_merge_base(
+        &self,
+        base: SharedString,
+    ) -> BoxFuture<'_, Result<crate::status::GitDiffStat>>;
+
     /// Runs `git rev-list --parents` to get the commit graph structure.
     /// Returns commit SHAs and their parent SHAs for building the graph visualization.
     fn initial_graph_data(
@@ -3279,6 +3291,76 @@ impl GitRepository for RealGitRepository {
             .boxed()
     }
 
+    fn fork_base(&self) -> BoxFuture<'_, Result<SharedString>> {
+        let git = self.git_binary();
+        self.executor
+            .spawn(async move {
+                let refs = git
+                    .run(&[
+                        "for-each-ref",
+                        "--format=%(refname)\t%(symref)",
+                        "refs/remotes",
+                        "refs/heads",
+                    ])
+                    .await?;
+                let configured = git
+                    .run(&["config", "init.defaultBranch"])
+                    .await
+                    .unwrap_or_default();
+                let current = git
+                    .run(&["symbolic-ref", "--quiet", "HEAD"])
+                    .await
+                    .unwrap_or_default();
+
+                let mut nearest: Option<(u64, String)> = None;
+                for candidate in fork_base_candidates(&refs, configured.trim(), current.trim()) {
+                    if git.run(&["merge-base", &candidate, "HEAD"]).await.is_err() {
+                        continue;
+                    }
+                    let range = format!("{candidate}..HEAD");
+                    let distance = git
+                        .run(&["rev-list", "--count", &range])
+                        .await?
+                        .trim()
+                        .parse::<u64>()?;
+                    if nearest.as_ref().is_none_or(|(best, _)| distance < *best) {
+                        nearest = Some((distance, candidate));
+                    }
+                }
+                Ok(match nearest {
+                    Some((_, name)) => name
+                        .trim_start_matches("refs/heads/")
+                        .trim_start_matches("refs/remotes/")
+                        .to_owned()
+                        .into(),
+                    None => "HEAD".into(),
+                })
+            })
+            .boxed()
+    }
+
+    fn diff_stat_since_merge_base(
+        &self,
+        base: SharedString,
+    ) -> BoxFuture<'_, Result<crate::status::GitDiffStat>> {
+        let git = self.git_binary_in_worktree();
+        self.executor
+            .spawn(async move {
+                let output = git?
+                    .run(&[
+                        "diff",
+                        "--numstat",
+                        "--no-renames",
+                        "--merge-base",
+                        base.as_str(),
+                        "--",
+                    ])
+                    .await?;
+                Ok(crate::status::parse_numstat(&output))
+            })
+            .boxed()
+    }
+
     fn run_hook(
         &self,
         hook: RunHook,
@@ -4175,6 +4257,35 @@ impl std::ops::Deref for RepoPath {
     fn deref(&self) -> &Self::Target {
         &self.0
     }
+}
+
+/// Local branches come first, so a tie with their remote copy shows the short name.
+fn fork_base_candidates(refs: &str, configured_default: &str, current: &str) -> Vec<String> {
+    let is_default_name =
+        |name: &str| name == "main" || name == "master" || name == configured_default;
+    let mut local = Vec::new();
+    let mut remote = Vec::new();
+    for line in refs.lines() {
+        let (name, target) = line.split_once('\t').unwrap_or((line, ""));
+        if let Some(branch) = name.strip_prefix("refs/heads/") {
+            if is_default_name(branch) && name != current {
+                local.push(name.to_owned());
+            }
+        } else if let Some((_, branch)) = name
+            .strip_prefix("refs/remotes/")
+            .and_then(|name| name.split_once('/'))
+        {
+            if branch == "HEAD" && !target.is_empty() {
+                remote.push(target.to_owned());
+            } else if is_default_name(branch) {
+                remote.push(name.to_owned());
+            }
+        }
+    }
+    local.extend(remote);
+    let mut seen = HashSet::new();
+    local.retain(|name| seen.insert(name.clone()));
+    local
 }
 
 fn parse_remote_default_branch(input: &str) -> Option<SharedString> {
@@ -7189,6 +7300,79 @@ mod tests {
             repo.default_branch(true).await.unwrap(),
             Some("origin/main".into())
         );
+    }
+
+    #[gpui::test]
+    async fn test_fork_base_in_a_linked_worktree(cx: &mut TestAppContext) {
+        disable_git_global_config();
+        cx.executor().allow_parking();
+
+        let dir = tempfile::tempdir().unwrap();
+        let main = dir.path().join("main");
+        let linked = dir.path().join("linked");
+        fs::create_dir(&main).unwrap();
+        git_init_repo(&main);
+        let commit = |path: &Path, message: &str| {
+            git_command(path, ["commit", "--quiet", "--allow-empty", "-m", message])
+        };
+        let open = |path: &Path| {
+            RealGitRepository::new(&path.join(".git"), None, Some("git".into()), cx.executor())
+                .unwrap()
+        };
+
+        commit(&main, "upstream");
+        git_command(&main, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        assert_eq!(open(&main).fork_base().await.unwrap(), "origin/main");
+        git_command(&main, ["update-ref", "-d", "refs/remotes/origin/main"]);
+        assert_eq!(open(&main).fork_base().await.unwrap(), "HEAD");
+
+        // `origin` is the project this one was forked from, and `fork` is where
+        // it is pushed to, so `origin` must not decide what counts as changed.
+        git_command(&main, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git_command(
+            &main,
+            [
+                "symbolic-ref",
+                "refs/remotes/origin/HEAD",
+                "refs/remotes/origin/main",
+            ],
+        );
+        commit(&main, "ours");
+        git_command(&main, ["update-ref", "refs/remotes/fork/main", "HEAD"]);
+        git_command(
+            &main,
+            [
+                "worktree",
+                "add",
+                "--quiet",
+                "-b",
+                "feature",
+                linked.to_str().unwrap(),
+            ],
+        );
+        fs::write(linked.join("a.txt"), "one\ntwo\n").unwrap();
+        git_command(&linked, ["add", "."]);
+        commit(&linked, "feature");
+        fs::write(linked.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+
+        let repo = open(&linked);
+        let base = repo.fork_base().await.unwrap();
+        assert_eq!(base, "main");
+        let stat = repo.diff_stat_since_merge_base(base).await.unwrap();
+        assert_eq!(
+            stat.entries.as_ref(),
+            [(
+                RepoPath::new("a.txt").unwrap(),
+                crate::status::DiffStat {
+                    added: 3,
+                    deleted: 0
+                }
+            )]
+        );
+
+        // Local main fell behind: the remote copy is the closer fork point.
+        git_command(&main, ["reset", "--quiet", "--hard", "HEAD~1"]);
+        assert_eq!(repo.fork_base().await.unwrap(), "fork/main");
     }
 
     #[gpui::test]

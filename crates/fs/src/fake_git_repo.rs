@@ -1599,6 +1599,38 @@ impl GitRepository for FakeGitRepository {
         })
     }
 
+    fn fork_base(&self) -> BoxFuture<'_, Result<SharedString>> {
+        let default_branch = self.default_branch(true);
+        async move { Ok(default_branch.await?.unwrap_or_else(|| "HEAD".into())) }.boxed()
+    }
+
+    fn diff_stat_since_merge_base(
+        &self,
+        base: SharedString,
+    ) -> BoxFuture<'_, Result<git::status::GitDiffStat>> {
+        let diff = self.diff_tree(DiffTreeType::MergeBaseWithWorktree { base });
+        async move {
+            let mut entries = diff
+                .await?
+                .entries
+                .into_iter()
+                .map(|(path, status)| {
+                    let (added, deleted) = match status {
+                        TreeDiffStatus::Added => (1, 0),
+                        TreeDiffStatus::Modified { .. } => (1, 1),
+                        TreeDiffStatus::Deleted { .. } => (0, 1),
+                    };
+                    (path, git::status::DiffStat { added, deleted })
+                })
+                .collect::<Vec<_>>();
+            entries.sort_by(|(left, _), (right, _)| left.cmp(right));
+            Ok(git::status::GitDiffStat {
+                entries: entries.into(),
+            })
+        }
+        .boxed()
+    }
+
     fn create_remote(&self, name: String, url: String) -> BoxFuture<'_, Result<()>> {
         self.with_state_async(true, move |state| {
             state.remotes.insert(name, url);
