@@ -9971,6 +9971,37 @@ impl Repository {
         })
     }
 
+    /// See [`git::repository::GitRepository::fork_base`].
+    pub fn fork_base(&mut self) -> oneshot::Receiver<Result<SharedString>> {
+        self.send_job("fork_base", None, move |repo, _| async move {
+            match repo {
+                RepositoryState::Local(LocalRepositoryState { backend, .. }) => {
+                    backend.fork_base().await
+                }
+                RepositoryState::Remote(_) => {
+                    anyhow::bail!("reviews are only available for local projects")
+                }
+            }
+        })
+    }
+
+    /// See [`git::repository::GitRepository::diff_stat_since_merge_base`].
+    pub fn diff_stat_since_merge_base(
+        &mut self,
+        base: SharedString,
+    ) -> oneshot::Receiver<Result<status::GitDiffStat>> {
+        self.send_job("diff_stat_since", None, move |repo, _| async move {
+            match repo {
+                RepositoryState::Local(LocalRepositoryState { backend, .. }) => {
+                    backend.diff_stat_since_merge_base(base).await
+                }
+                RepositoryState::Remote(_) => {
+                    anyhow::bail!("reviews are only available for local projects")
+                }
+            }
+        })
+    }
+
     pub fn diff_tree(
         &mut self,
         diff_type: DiffTreeType,
