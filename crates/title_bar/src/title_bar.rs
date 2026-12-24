@@ -26,6 +26,8 @@ use gpui::{
     InteractiveElement, IntoElement, MouseButton, ParentElement, Render, Styled, Subscription,
     WeakEntity, Window, actions, div,
 };
+#[cfg(target_os = "macos")]
+use gpui::{Pixels, point, px};
 use onboarding_banner::OnboardingBanner;
 use project::{
     Project, git_store::GitStoreEvent, project_settings::ProjectSettings,
@@ -158,6 +160,8 @@ fn apply_title_bar_visibility(
 
 pub struct TitleBar {
     platform_titlebar: Entity<PlatformTitleBar>,
+    #[cfg(target_os = "macos")]
+    traffic_lights_height: Option<Pixels>,
     project: Entity<Project>,
     workspace: WeakEntity<Workspace>,
     multi_workspace: Option<WeakEntity<MultiWorkspace>>,
@@ -169,6 +173,9 @@ pub struct TitleBar {
 
 impl Render for TitleBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(target_os = "macos")]
+        self.center_traffic_lights(window);
+
         if self.multi_workspace.is_none() {
             if let Some(mw) = self
                 .workspace
@@ -392,6 +399,19 @@ impl Render for TitleBar {
 }
 
 impl TitleBar {
+    /// The traffic lights keep their size when the interface font changes, so
+    /// they move to stay in the middle of the title bar.
+    #[cfg(target_os = "macos")]
+    fn center_traffic_lights(&mut self, window: &Window) {
+        const LEFT: Pixels = px(17.);
+        const HEIGHT: Pixels = px(14.);
+
+        let height = platform_title_bar_height(window);
+        if self.traffic_lights_height.replace(height) != Some(height) {
+            window.set_traffic_light_position(point(LEFT, (height - HEIGHT) / 2.));
+        }
+    }
+
     pub fn new(
         id: impl Into<ElementId>,
         workspace: &Workspace,
@@ -462,6 +482,8 @@ impl TitleBar {
 
         Self {
             platform_titlebar,
+            #[cfg(target_os = "macos")]
+            traffic_lights_height: None,
             application_menu,
             workspace: workspace.weak_handle(),
             multi_workspace,
