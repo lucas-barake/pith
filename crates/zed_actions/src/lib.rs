@@ -375,7 +375,9 @@ pub mod git {
             /// Opens the git worktree selector.
             Worktree,
             /// Creates a pull request for the current branch.
-            CreatePullRequest
+            CreatePullRequest,
+            /// Opens the changes of the current branch for reading, file by file.
+            Review
         ]
     );
 }

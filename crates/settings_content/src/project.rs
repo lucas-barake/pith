@@ -667,6 +667,8 @@ pub struct GitSettings {
     pub commit_view: Option<CommitViewSettingsContent>,
     /// File diff settings.
     pub file_diff: Option<FileDiffSettingsContent>,
+    /// Review settings.
+    pub review: Option<ReviewSettingsContent>,
     /// How hunks are displayed visually in the editor.
     ///
     /// Default: staged_hollow
@@ -706,6 +708,19 @@ pub struct GitSettings {
     pub worktree_directory: Option<String>,
     /// Settings for automatically fetching the default branch's remote and the current branch's upstream remote.
     pub auto_fetch: Option<AutoFetchSettingsContent>,
+}
+
+#[with_fallible_options]
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize, JsonSchema, MergeFrom)]
+#[serde(rename_all = "snake_case")]
+pub struct ReviewSettingsContent {
+    /// Whether a new review leaves out test files.
+    ///
+    /// Default: true
+    pub hide_test_files: Option<bool>,
+    /// Glob patterns, relative to the repository, of the files a review treats
+    /// as tests. Use `"..."` to add patterns without repeating the defaults.
+    pub test_files: Option<SplicingVec>,
 }
 
 #[with_fallible_options]

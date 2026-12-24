@@ -1242,4 +1242,11 @@
       "enter": "oil::FinishRename",
     },
   },
+  {
+    "context": "Review > Editor && VimControl && !menu",
+    "bindings": {
+      "] f": "review::NextFile",
+      "[ f": "review::PreviousFile",
+    },
+  },
 ]

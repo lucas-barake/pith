@@ -330,6 +330,7 @@ impl Render for TitleBar {
                     .upgrade()
                     .and_then(|workspace| run_script::render_button(workspace.read(cx), cx)),
             )
+            .children(self.render_review_button(cx))
             .child(Self::render_record_mode_button(cx))
             .children(self.render_dock_toggles(cx))
             .when(TitleBarSettings::get_global(cx).show_user_menu, |this| {
@@ -876,6 +877,35 @@ impl TitleBar {
         });
 
         worktree_button.map(|button| button.into_any_element())
+    }
+
+    fn render_review_button(&self, cx: &App) -> Option<impl IntoElement> {
+        let workspace = self.workspace.upgrade()?;
+        workspace
+            .read(cx)
+            .project()
+            .read(cx)
+            .active_repository(cx)?;
+        Some(
+            Button::new("open_review", "Review")
+                .label_size(LabelSize::Small)
+                .color(Color::Muted)
+                .start_icon(
+                    Icon::new(IconName::Diff)
+                        .size(IconSize::XSmall)
+                        .color(Color::Muted),
+                )
+                .tooltip(|_, cx| {
+                    Tooltip::for_action(
+                        "Read the Changes of This Branch",
+                        &zed_actions::git::Review,
+                        cx,
+                    )
+                })
+                .on_click(|_, window, cx| {
+                    window.dispatch_action(Box::new(zed_actions::git::Review), cx)
+                }),
+        )
     }
 
     fn render_record_mode_button(cx: &App) -> impl IntoElement {

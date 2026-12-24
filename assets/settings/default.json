@@ -1911,6 +1911,35 @@
       // Whether newly opened file diffs show the full file instead of changes only.
       "show_full_file": true,
     },
+    "review": {
+      // Whether a new review leaves out test files.
+      "hide_test_files": true,
+      // Glob patterns, relative to the repository, of the files a review treats as tests.
+      // Use `"..."` to add patterns without repeating these.
+      "test_files": [
+        "**/{test,tests,Test,Tests,e2e,cypress,testdata,testFixtures}/**",
+        "**/{__tests__,__test__,__mocks__,__snapshots__,__fixtures__}/**",
+        "**/{test,integration}-{utils,helpers,fixtures,tests}/**",
+        "**/{test,integration}_{utils,helpers,fixtures,tests}/**",
+        "**/*Tests/**",
+        "**/src/*Test/**",
+        "**/spec/**/*.rb",
+        "**/*.{test,tests,test-d,e2e,cy}.*",
+        "**/*.{spec,e2e-spec}.{js,jsx,ts,tsx,mjs,cjs,mts,cts,vue,svelte}",
+        "**/*-{test,spec}.{js,jsx,ts,tsx}",
+        "**/*_{test,tests,unittest}.*",
+        "**/*_spec.{rb,lua,cr,js,ts}",
+        "**/{test,tests}.{rs,py}",
+        "**/test_*.{py,rs,c,cc,cpp,rb,sh,js,ts,lua}",
+        "**/test-*.{js,ts,sh}",
+        "**/conftest.py",
+        "**/*{Test,Tests,TestCase}.{java,kt,kts,scala,groovy,cs,fs,vb,swift,php,m,mm,cpp,cc}",
+        "**/*IT.java",
+        "**/*{Spec,Suite}.{scala,groovy,kt,hs}",
+        "**/*_SUITE.erl",
+        "**/*.{snap,bats,feature,t}",
+      ],
+    },
     // How git hunks are displayed visually in the editor.
     // This setting can take two values:
     //

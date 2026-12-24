@@ -11,8 +11,10 @@ use futures::future;
 
 use futures::{FutureExt, StreamExt};
 use git_ui::multi_diff_view::MultiDiffView;
+use git_ui::review::{Review, ReviewRequest, ThreadLink};
 use git_ui_core::file_diff_view::FileDiffView;
-use gpui::{App, AsyncApp, Global, TaskExt, WindowHandle};
+use gpui::{App, AsyncApp, Entity, Global, TaskExt, WindowHandle};
+use project::git_store::{GitStoreEvent, Repository};
 use recent_projects::{RemoteSettings, navigate_to_positions, open_remote_project};
 use remote::{RemoteConnectionOptions, WslConnectionOptions};
 use settings::Settings;
@@ -26,7 +28,12 @@ use util::debug_panic;
 use util::paths::{PathStyle, PathWithPosition, url_path_to_path};
 use workspace::PathList;
 use workspace::item::ItemHandle;
-use workspace::{AppState, MultiWorkspace, OpenOptions, OpenResult, SerializedWorkspaceLocation};
+use workspace::{
+    AppState, MultiWorkspace, OpenOptions, OpenResult, SerializedWorkspaceLocation, Workspace,
+};
+
+/// How long a project may take to find its repository.
+const REPOSITORY_TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Default, Debug)]
 pub struct OpenRequest {
@@ -638,6 +645,42 @@ pub async fn handle_cli_request(
             // resolve_open_behavior
             debug_panic!("unexpected SetOpenBehavior message");
         }
+        CliRequest::Review {
+            root,
+            base,
+            include,
+            exclude,
+            show_tests,
+            thread,
+        } => {
+            cx.update(|cx| cx.activate(true));
+            let result = async {
+                let thread = match thread {
+                    Some(thread) => Some(ThreadLink::find(thread.id, thread.cli).await?),
+                    None => None,
+                };
+                let request = ReviewRequest {
+                    base,
+                    include,
+                    exclude,
+                    show_tests,
+                    thread,
+                };
+                open_review(root, request, app_state, cx).await
+            }
+            .await;
+            let (response, status) = match result {
+                Ok(message) => (CliResponse::Stdout { message }, 0),
+                Err(error) => (
+                    CliResponse::Stderr {
+                        message: format!("error: {error:#}"),
+                    },
+                    1,
+                ),
+            };
+            responses.send(response).log_err();
+            responses.send(CliResponse::Exit { status }).log_err();
+        }
         CliRequest::DebugState => {
             // Deliberately does not activate the app: activation redraws
             // windows and would disturb the state being inspected.
@@ -654,6 +697,78 @@ pub async fn handle_cli_request(
             };
             responses.send(response).log_err();
             responses.send(CliResponse::Exit { status }).log_err();
+        }
+    }
+}
+
+/// Opens a checkout as its own project, so that a worktree inside of another
+/// project gets its own repository, and shows its review there.
+async fn open_review(
+    root: PathBuf,
+    request: ReviewRequest,
+    app_state: Arc<AppState>,
+    cx: &mut AsyncApp,
+) -> Result<String> {
+    let open = cx.update(|cx| {
+        let options = OpenOptions {
+            workspace_matching: workspace::WorkspaceMatching::MatchExact,
+            ..open_options_for_behavior(
+                cli::OpenBehavior::Default,
+                &SerializedWorkspaceLocation::Local,
+                cx,
+            )
+        };
+        workspace::open_paths(std::slice::from_ref(&root), app_state, options, cx)
+    });
+    let OpenResult {
+        window, workspace, ..
+    } = open.await?;
+
+    let repository = find_repository(&workspace, &root, cx).await?;
+    let review = window
+        .update(cx, |_, window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                Review::open(workspace, repository, Some(request), window, cx)
+            })
+        })?
+        .await?;
+    review.update(cx, |review, cx| review.listed(cx)).await?;
+    Ok(review.read_with(cx, |review, cx| review.summary(cx)))
+}
+
+/// The repository of a project that may still be loading.
+async fn find_repository(
+    workspace: &Entity<Workspace>,
+    root: &Path,
+    cx: &mut AsyncApp,
+) -> Result<Entity<Repository>> {
+    let git_store = workspace.read_with(cx, |workspace, cx| {
+        workspace.project().read(cx).git_store().clone()
+    });
+    let find = |cx: &App| {
+        git_store
+            .read(cx)
+            .repositories()
+            .values()
+            .find(|repository| &*repository.read(cx).work_directory_abs_path == root)
+            .cloned()
+    };
+    let (added_sender, mut added) = mpsc::unbounded();
+    let _subscription = cx.update(|cx| {
+        cx.subscribe(&git_store, move |_, event, _| {
+            if matches!(event, GitStoreEvent::RepositoryAdded) {
+                added_sender.unbounded_send(()).ok();
+            }
+        })
+    });
+    let mut timeout = cx.background_executor().timer(REPOSITORY_TIMEOUT).fuse();
+    loop {
+        if let Some(repository) = cx.update(|cx| find(cx)) {
+            return Ok(repository);
+        }
+        futures::select_biased! {
+            _ = added.next() => {}
+            _ = timeout => anyhow::bail!("no Git repository was found in {}", root.display()),
         }
     }
 }

@@ -1315,4 +1315,35 @@
       "escape": "tabular_data::ClearSelection",
     },
   },
+  {
+    "context": "Review",
+    "use_key_equivalents": true,
+    "bindings": {
+      "f7": "editor::GoToHunk",
+      "shift-f7": "editor::GoToPreviousHunk",
+      "alt-f7": "review::NextFile",
+      "alt-shift-f7": "review::PreviousFile",
+      "cmd-alt-enter": "review::MarkViewedAndContinue",
+      "cmd-alt-m": "review::AddComment",
+      "cmd-shift-enter": "review::SendComments",
+    },
+  },
+  {
+    "context": "Review > Editor",
+    "use_key_equivalents": true,
+    "bindings": {
+      "f7": "editor::GoToHunk",
+      "shift-f7": "editor::GoToPreviousHunk",
+      "cmd-alt-enter": "review::MarkViewedAndContinue",
+      "cmd-shift-enter": "review::SendComments",
+    },
+  },
+  {
+    "context": "ReviewComment > Editor",
+    "use_key_equivalents": true,
+    "bindings": {
+      "cmd-enter": "review::SaveComment",
+      "escape": "review::DismissComment",
+    },
+  },
 ]
