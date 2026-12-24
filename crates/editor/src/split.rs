@@ -723,6 +723,7 @@ impl SplittableEditor {
 
         let splittable = cx.weak_entity();
         let enable_mouse_wheel_zoom = self.rhs_editor.read(cx).enable_mouse_wheel_zoom;
+        let show_diff_review_button = self.rhs_editor.read(cx).show_diff_review_button();
         let rhs_editor = self.rhs_editor.downgrade();
         let lhs_editor = cx.new(|cx| {
             let mut editor =
@@ -738,6 +739,7 @@ impl SplittableEditor {
             editor.set_diff_hunk_action_target(Some(rhs_editor));
             editor.set_delegate_open_excerpts(true);
             editor.set_show_vertical_scrollbar(false, cx);
+            editor.set_show_diff_review_button(show_diff_review_button, cx);
             editor.disable_lsp_data();
             editor.disable_runnables();
             editor.disable_diagnostics(cx);
@@ -779,6 +781,13 @@ impl SplittableEditor {
                             .collect::<Vec<_>>();
                         this.expand_excerpts(rhs_anchors.into_iter(), *lines, *direction, cx);
                     }
+                }
+
+                EditorEvent::DiffReviewRequested { range, .. } => {
+                    cx.emit(EditorEvent::DiffReviewRequested {
+                        range: range.clone(),
+                        in_base_text: true,
+                    });
                 }
 
                 EditorEvent::BufferFoldToggled { .. } => {

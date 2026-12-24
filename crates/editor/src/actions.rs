@@ -932,12 +932,6 @@ actions!(
         /// Toggles diff display for selected hunks.
         #[action(deprecated_aliases = ["editor::ToggleHunkDiff"])]
         ToggleSelectedDiffHunks,
-        /// Stores the diff review comment locally (for later batch submission).
-        SubmitDiffReviewComment,
-        /// Toggles the expanded state of the comments section in the overlay.
-        ToggleReviewCommentsExpanded,
-        /// Sends all stored review comments to the Agent panel.
-        SendReviewToAgent,
         /// Toggles the selection menu.
         ToggleSelectionMenu,
         /// Toggles soft wrap mode.
@@ -1052,36 +1046,4 @@ impl FindAllReferences {
             open_results_in: None,
         }
     }
-}
-
-/// Edits a stored review comment inline.
-#[derive(PartialEq, Clone, Deserialize, JsonSchema, Action)]
-#[action(namespace = editor)]
-#[serde(deny_unknown_fields)]
-pub struct EditReviewComment {
-    pub id: usize,
-}
-
-/// Deletes a stored review comment.
-#[derive(PartialEq, Clone, Deserialize, JsonSchema, Action)]
-#[action(namespace = editor)]
-#[serde(deny_unknown_fields)]
-pub struct DeleteReviewComment {
-    pub id: usize,
-}
-
-/// Confirms an inline edit of a review comment.
-#[derive(PartialEq, Clone, Deserialize, JsonSchema, Action)]
-#[action(namespace = editor)]
-#[serde(deny_unknown_fields)]
-pub struct ConfirmEditReviewComment {
-    pub id: usize,
-}
-
-/// Cancels an inline edit of a review comment.
-#[derive(PartialEq, Clone, Deserialize, JsonSchema, Action)]
-#[action(namespace = editor)]
-#[serde(deny_unknown_fields)]
-pub struct CancelEditReviewComment {
-    pub id: usize,
 }
